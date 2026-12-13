@@ -13,6 +13,8 @@ export interface Settings {
   host: string;
   port: number;
   configDir: string;
+  /** Whether the API reads and writes the config files (the web UI's config page). */
+  configEdit?: boolean;
   dataDir: string;
   restic: string;
   /** shoutrrr binary for notifications. */
@@ -37,12 +39,14 @@ export interface Settings {
 export const USAGE = `rescaded - the rescade daemon
 
 Usage:
-  rescaded [--addr <host:port>] [--config-dir <path>] [--data-dir <path>] [--restic <path>]
+  rescaded [--addr <host:port>] [--config-dir <path>] [--config-edit] [--data-dir <path>] [--restic <path>]
            [--shoutrrr <path>] [--restore-dir <path>] [--token-file <path>] [--log-level <level>]
 
 Options (and the environment variables they override):
   --addr <host:port>    where the API listens (RESCADE_ADDR, default ${DEFAULT_ADDR})
   --config-dir <path>   directory with *.yaml files, or a single file (RESCADE_CONFIG_DIR, default ./config)
+  --config-edit         let API clients (the web UI) read and change the config files; anyone with
+                        the token can then run any command as this user (RESCADE_CONFIG_EDIT=1)
   --data-dir <path>     run history (RESCADE_DATA_DIR, default ${DEFAULT_DATA_DIR})
   --restic <path>       restic binary (RESCADE_RESTIC, default restic)
   --shoutrrr <path>     shoutrrr binary for notifications (RESCADE_SHOUTRRR, default shoutrrr)
@@ -85,6 +89,7 @@ export async function readSettings(
       options: {
         addr: { type: "string" },
         "config-dir": { type: "string" },
+        "config-edit": { type: "boolean", default: false },
         "data-dir": { type: "string" },
         restic: { type: "string" },
         shoutrrr: { type: "string" },
@@ -124,6 +129,7 @@ export async function readSettings(
     host,
     port,
     configDir: pick(values["config-dir"], "RESCADE_CONFIG_DIR", "config"),
+    configEdit: values["config-edit"] || flagVar(env, "RESCADE_CONFIG_EDIT"),
     dataDir: pick(values["data-dir"], "RESCADE_DATA_DIR", DEFAULT_DATA_DIR),
     restic: pick(values.restic, "RESCADE_RESTIC", "restic"),
     shoutrrr: pick(values.shoutrrr, "RESCADE_SHOUTRRR", "shoutrrr"),
@@ -137,6 +143,14 @@ export async function readSettings(
     ...publicUrl(env.RESCADE_PUBLIC_URL),
     logLevel,
   };
+}
+
+/** An on/off environment variable; unset or empty is off. */
+function flagVar(env: Record<string, string | undefined>, name: string): boolean {
+  const value = (env[name] ?? "").trim().toLowerCase();
+  if (["", "0", "false", "no", "off"].includes(value)) return false;
+  if (["1", "true", "yes", "on"].includes(value)) return true;
+  throw new SettingsError(`${name}: expected 1 or 0, true or false, got "${env[name]}"`);
 }
 
 /**

@@ -1,8 +1,9 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { EditorView } from "@codemirror/view";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, inject, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, inject, it, vi } from "vitest";
 import { App, createQueryClient } from "../src/App.js";
 import { ReloadBanner } from "../src/components/Layout.js";
 import { SnapshotTree } from "../src/components/SnapshotTree.js";
@@ -322,7 +323,7 @@ describe("snapshots", () => {
     const id = "f".repeat(64);
     const snapshot: Snapshot = { id, shortId: id.slice(0, 8), time: 0, hostname: "nas", username: "root", paths: ["/etc"], tags: [] };
     const root: SnapshotDir = { snapshot, path: "/", entries: [{ name: "etc", type: "dir", path: "/etc" }], truncated: false };
-    qc.setQueryData(keys.status, { version: "0.1.0", startedAt: 0, config: { path: "/c", loadedAt: 0 } } satisfies DaemonStatus);
+    qc.setQueryData(keys.status, { version: "0.1.0", startedAt: 0, config: { path: "/c", loadedAt: 0, editable: false } } satisfies DaemonStatus);
     qc.setQueryData(keys.snapshotDir("a", id, "/"), root);
     render(
       <QueryClientProvider client={qc}>
@@ -395,7 +396,7 @@ describe("daemon status", () => {
     const status: DaemonStatus = {
       version: "0.1.0",
       startedAt: 0,
-      config: { path: "/etc/rescade/config", loadedAt: 0, lastReload: { at: 1, ok: false, errors: ["a.yaml:3:1: error: bad"] } },
+      config: { path: "/etc/rescade/config", loadedAt: 0, lastReload: { at: 1, ok: false, errors: ["a.yaml:3:1: error: bad"] }, editable: false },
     };
     qc.setQueryData(keys.status, status);
     render(
@@ -408,5 +409,91 @@ describe("daemon status", () => {
 
     qc.setQueryData(keys.status, { ...status, config: { ...status.config, lastReload: { at: 2, ok: true, errors: [] } } });
     return waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+});
+
+describe("config page", () => {
+  const configDir = () => path.join(inject("fakeDir"), "config");
+  /** The CodeMirror view of the file open in the editor. */
+  const editor = async (name: string) => {
+    const content = await screen.findByLabelText(`Content of ${name}`, {}, wait);
+    return EditorView.findFromDOM(content)!;
+  };
+  const typeInto = (view: EditorView, text: string) =>
+    act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }));
+  const nameFile = (label: string, name: string) => {
+    const input = screen.getByLabelText(label);
+    fireEvent.change(input, { target: { value: name } });
+    fireEvent.submit(input.closest("form")!);
+  };
+  // what a failed test leaves would break the reload of the tests after it
+  afterEach(async () => {
+    for (const name of await readdir(configDir())) if (name.startsWith("zz-")) await rm(path.join(configDir(), name));
+    await api("POST", "/reload");
+  });
+  // the file buttons; rename and delete have labels
+  const files = () =>
+    within(screen.getByRole("list", { name: "Config files" }))
+      .getAllByRole("button")
+      .filter((b) => !b.hasAttribute("aria-label"))
+      .map((b) => b.textContent);
+
+  it("adds a file, saves it with errors, renames and deletes it, reloading the config each time", async () => {
+    renderApp("/config");
+    expect((await screen.findByRole("link", { name: "Config" }, wait)).getAttribute("aria-current")).toBe("page");
+    expect((await editor("rescade.yaml")).state.doc.toString()).toContain("cascades:");
+
+    fireEvent.click(screen.getByRole("button", { name: "New file" }));
+    nameFile("Name of the new file", "zz-scratch.yaml");
+    await waitFor(() => expect(location.search).toBe("?file=zz-scratch.yaml"), wait);
+    expect(await screen.findByText("Config reloaded.", {}, wait)).toBeDefined();
+    const view = await editor("zz-scratch.yaml");
+    expect(view.state.doc.toString()).toBe("");
+
+    typeInto(view, "cascades:\n  zz:\n    steps:\n      - check: { repo: nope }\n");
+    expect(screen.getByRole("img", { name: "unsaved changes" })).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("The config has errors; the config loaded before stays in use.", {}, wait)).toBeDefined();
+    expect(screen.queryByRole("img", { name: "unsaved changes" })).toBeNull();
+    expect(await readFile(path.join(configDir(), "zz-scratch.yaml"), "utf8")).toContain("repo: nope");
+    const problem = within(screen.getByRole("list", { name: "Config problems" })).getByRole("button", { name: /^zz-scratch\.yaml:4:\d+: error: .*"nope"/ });
+    fireEvent.click(problem);
+    expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(4);
+    // the old config stays in use: the cascade did not come
+    expect((await api<Array<{ name: string }>>("GET", "/cascades")).map((c) => c.name)).not.toContain("zz");
+
+    fireEvent.click(screen.getByRole("button", { name: "Rename zz-scratch.yaml" }));
+    nameFile("New name of zz-scratch.yaml", "zz-renamed.yaml");
+    await waitFor(() => expect(location.search).toBe("?file=zz-renamed.yaml"), wait);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Delete zz-renamed.yaml" })).toBeDefined(), wait);
+
+    // happy-dom has no confirm()
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    fireEvent.click(screen.getByRole("button", { name: "Delete zz-renamed.yaml" }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Delete zz-renamed.yaml?"));
+    vi.unstubAllGlobals();
+    expect(await screen.findByText("Config reloaded.", {}, wait)).toBeDefined();
+    await waitFor(() => expect(files()).toEqual(["rescade.yaml"]), wait);
+    expect(screen.getByRole("button", { name: "rescade.yaml" }).getAttribute("aria-current")).toBe("true");
+    expect(location.search).toBe("");
+  });
+
+  it("refuses to save over a change made on disk meanwhile, and reverts to what is there", async () => {
+    const file = path.join(configDir(), "zz-conflict.yaml");
+    await writeFile(file, "# first\n");
+    try {
+      renderApp("/config?file=zz-conflict.yaml");
+      const view = await editor("zz-conflict.yaml");
+      await waitFor(() => expect(view.state.doc.toString()).toBe("# first\n"), wait);
+      await writeFile(file, "# changed elsewhere\n");
+      typeInto(view, "# mine\n");
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByText(/"zz-conflict.yaml" was changed by someone else/, {}, wait)).toBeDefined();
+      fireEvent.click(screen.getByRole("button", { name: "Revert" }));
+      await waitFor(async () => expect((await editor("zz-conflict.yaml")).state.doc.toString()).toBe("# changed elsewhere\n"), wait);
+    } finally {
+      await rm(file);
+    }
   });
 });

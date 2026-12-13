@@ -84,12 +84,13 @@ async function start(
 }
 
 /** Calls the API through Fastify's inject, with the right Host and token unless overridden. */
-async function api(method: "GET" | "POST", url: string, headers: Record<string, string> = {}) {
+async function api(method: "GET" | "POST" | "PUT" | "DELETE", url: string, headers: Record<string, string> = {}, payload?: object) {
   const port = daemon!.address.split(":").at(-1);
   const res = await daemon!.app.inject({
     method,
     url,
     headers: { host: `127.0.0.1:${port}`, authorization: `Bearer ${TOKEN}`, ...headers },
+    ...(payload === undefined ? {} : { payload }),
   });
   return { status: res.statusCode, body: res.body === "" ? undefined : res.json(), headers: res.headers };
 }
@@ -368,7 +369,7 @@ describe("reload and stop", () => {
     expect(before).toEqual({
       version: expect.stringMatching(/^\d+\.\d+\.\d+/),
       startedAt: expect.any(Number),
-      config: { path: configFile, loadedAt: before.startedAt },
+      config: { path: configFile, loadedAt: before.startedAt, editable: false },
     });
 
     await writeFile(configFile, configYaml("  weekly:\n    steps:\n      - check: { repo: a }\n"));
@@ -402,8 +403,41 @@ describe("reload and stop", () => {
     expect(first.ok && second.ok).toBe(true);
     expect(second.at).toBeGreaterThanOrEqual(first.at);
     const status = (await api("GET", "/api/status")).body;
-    expect(status.config).toMatchObject({ loadedAt: second.at, lastReload: second });
+    const { diagnostics: _, ...result } = second;
+    expect(status.config).toMatchObject({ loadedAt: second.at, lastReload: result });
     expect((await api("GET", "/api/cascades")).body.map((c: { name: string }) => c.name)).toContain("weekly");
+  });
+
+  it("writes config files over the API and takes them up, telling the errors by file", async () => {
+    const dir = path.join(fake.dir, "config");
+    await mkdir(dir);
+    await writeFile(path.join(dir, "main.yaml"), configYaml());
+    await start(undefined, {}, { configDir: dir, configEdit: true });
+    expect((await api("GET", "/api/status")).body.config.editable).toBe(true);
+    expect(logs.some((l) => l.msg === "config editing over the API is on")).toBe(true);
+
+    const added = await api("PUT", "/api/config/files/weekly.yaml", {}, { content: "cascades:\n  weekly:\n    steps:\n      - check: { repo: a }\n" });
+    expect(added.status).toBe(200);
+    expect(added.body.reload).toMatchObject({ ok: true, errors: [], diagnostics: [] });
+    expect((await api("GET", "/api/cascades")).body.map((c: { name: string }) => c.name)).toEqual(["daily", "slow", "weekly"]);
+
+    const broken = await api("PUT", "/api/config/files/weekly.yaml", {}, {
+      content: "cascades:\n  weekly:\n    steps:\n      - check: { repo: nope }\n",
+      version: added.body.file.version,
+    });
+    expect(broken.body.reload).toMatchObject({
+      ok: false,
+      diagnostics: [{ severity: "error", file: "weekly.yaml", line: 4, col: expect.any(Number), message: expect.stringContaining('"nope"') }],
+    });
+    expect((await api("GET", "/api/cascades")).body).toHaveLength(3);
+    expect((await api("GET", "/api/status")).body.config.lastReload).toMatchObject({ ok: false });
+
+    const deleted = await api("DELETE", "/api/config/files/weekly.yaml");
+    expect(deleted.body.reload).toMatchObject({ ok: true });
+    expect((await api("GET", "/api/cascades")).body).toHaveLength(2);
+    // a file of no config is told without a file
+    await api("DELETE", "/api/config/files/main.yaml");
+    expect((await api("POST", "/api/reload")).body).toMatchObject({ ok: false, errors: [expect.stringContaining("no .yaml or .yml files")] });
   });
 
   it("interrupts runs in progress when stopping", async () => {

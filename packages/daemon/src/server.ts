@@ -22,6 +22,7 @@ import {
   type Store,
 } from "@rescade/core";
 import { stepView } from "./cascades.js";
+import { ConfigFileError, type ConfigDiagnostic, type ConfigFiles } from "./configfiles.js";
 import type { Notifier } from "./notify.js";
 import type { RepoStates } from "./repos.js";
 import { arrayOf, ref, schemas } from "./schemas.js";
@@ -36,6 +37,11 @@ export interface ReloadResult {
   errors: string[];
 }
 
+/** A reload with its diagnostics by file, for the config page; `POST /api/reload` leaves them out. */
+export interface ReloadOutcome extends ReloadResult {
+  diagnostics: ConfigDiagnostic[];
+}
+
 /** What `GET /status` shows about the daemon itself. */
 export interface DaemonStatus {
   version: string;
@@ -44,6 +50,8 @@ export interface DaemonStatus {
     path: string;
     loadedAt: number;
     lastReload?: ReloadResult;
+    /** Whether the config files can be read and changed over the API. */
+    editable: boolean;
   };
   /** Where snapshots are restored; absent = restore is off. */
   restoreDir?: string;
@@ -54,7 +62,7 @@ export interface ServerDeps {
   config: () => Config;
   status: () => DaemonStatus;
   /** Rereads the config, as SIGHUP does. */
-  reload: () => Promise<ReloadResult>;
+  reload: () => Promise<ReloadOutcome>;
   runner: Runner;
   scheduler: Scheduler;
   store: Store;
@@ -71,6 +79,8 @@ export interface ServerDeps {
   heartbeatMs?: number;
   /** The built web UI; without it only the API is served. */
   webDir?: string;
+  /** The config files, when editing them over the API is on. */
+  configFiles?: ConfigFiles;
 }
 
 const id = { type: "integer", minimum: 1 } as const;
@@ -183,7 +193,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       if (request.method === "OPTIONS") {
         return reply
           .code(204)
-          .header("access-control-allow-methods", "GET, POST")
+          .header("access-control-allow-methods", "GET, POST, PUT, DELETE")
           .header("access-control-allow-headers", "Authorization, Content-Type")
           .header("access-control-max-age", "600")
           .send();
@@ -272,11 +282,13 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     },
     async (request, reply) => {
       if (deps.runner.isStopping) return reply.code(503).send({ error: "the daemon is stopping" });
-      const result = await deps.reload();
+      const { diagnostics: _, ...result } = await deps.reload();
       request.log.info({ ok: result.ok }, "config reload requested");
       return result;
     },
   );
+
+  registerConfigRoutes(app, deps);
 
   app.post<{ Params: { name: string } }>(
     `${API_PREFIX}/notifications/:name/test`,
@@ -687,6 +699,135 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   );
 
   return app;
+}
+
+const CONFIG_OFF = "editing the config is off: start rescaded with --config-edit or RESCADE_CONFIG_EDIT=1";
+const configErrors: Array<number | [number, string]> = [[409, "Editing the config is off, the file changed meanwhile or cannot be written"]];
+
+/**
+ * Reading and changing the config files (`--config-edit`). Every change is followed by a reload, whose outcome
+ * comes back with the answer; a config with errors is written all the same and the config loaded before stays in use.
+ */
+function registerConfigRoutes(app: FastifyInstance, deps: ServerDeps): void {
+  const base = `${API_PREFIX}/config/files`;
+  const fileParams = { type: "object", properties: { name: { type: "string" } }, required: ["name"] } as const;
+
+  /** Runs `f` on the config files, turning a refusal into its status. */
+  async function withFiles<T>(reply: FastifyReply, change: boolean, f: (files: ConfigFiles) => Promise<T>): Promise<T | FastifyReply> {
+    if (!deps.configFiles) return reply.code(409).send({ error: CONFIG_OFF });
+    if (change && deps.runner.isStopping) return reply.code(503).send({ error: "the daemon is stopping" });
+    try {
+      return await f(deps.configFiles);
+    } catch (e) {
+      if (e instanceof ConfigFileError) return reply.code(e.status).send({ error: e.message });
+      throw e;
+    }
+  }
+
+  app.get(
+    base,
+    {
+      schema: {
+        summary: "Files of the config, in the order they are loaded",
+        response: responses(200, "The files", ref("ConfigFileList"), ...configErrors),
+      },
+    },
+    async (_request, reply) => withFiles(reply, false, (files) => files.list()),
+  );
+
+  app.get<{ Params: { name: string } }>(
+    `${base}/:name`,
+    {
+      schema: {
+        summary: "A config file with its content",
+        params: fileParams,
+        response: responses(200, "The file", ref("ConfigFile"), [404, "No such file"], ...configErrors),
+      },
+    },
+    async (request, reply) => withFiles(reply, false, (files) => files.read(request.params.name)),
+  );
+
+  app.put<{ Params: { name: string }; Body: { content: string; version?: string } }>(
+    `${base}/:name`,
+    {
+      schema: {
+        summary: "Write a config file and reload the config",
+        description:
+          "Without `version` the file is created and must not exist; with it the file must still have that version " +
+          "(409 if someone changed it since). The config is reloaded either way; with errors it is written all the same " +
+          "and the config loaded before stays in use.",
+        params: fileParams,
+        body: {
+          type: "object",
+          properties: {
+            content: { type: "string" },
+            version: { type: "string", description: "The version the change was made to; absent = a new file" },
+          },
+          required: ["content"],
+          additionalProperties: false,
+        },
+        response: responses(200, "The file and the reload", ref("ConfigChange"), 400, [404, "No such file"], ...configErrors, 503),
+      },
+    },
+    async (request, reply) =>
+      withFiles(reply, true, async (files) => {
+        const { name } = request.params;
+        const { content, version } = request.body;
+        const written = await files.write(name, content, version);
+        request.log.info({ file: name, created: version === undefined }, "config file written");
+        return { file: { name, version: written.version }, reload: await deps.reload() };
+      }),
+  );
+
+  app.delete<{ Params: { name: string }; Querystring: { version?: string } }>(
+    `${base}/:name`,
+    {
+      schema: {
+        summary: "Delete a config file and reload the config",
+        params: fileParams,
+        querystring: {
+          type: "object",
+          properties: { version: { type: "string", description: "Delete only if the file still has this version" } },
+          additionalProperties: false,
+        },
+        response: responses(200, "The reload", ref("ConfigChange"), 400, [404, "No such file"], ...configErrors, 503),
+      },
+    },
+    async (request, reply) =>
+      withFiles(reply, true, async (files) => {
+        const { name } = request.params;
+        await files.remove(name, request.query.version);
+        request.log.info({ file: name }, "config file deleted");
+        return { reload: await deps.reload() };
+      }),
+  );
+
+  app.post<{ Params: { name: string }; Body: { to: string } }>(
+    `${base}/:name/rename`,
+    {
+      schema: {
+        summary: "Rename a config file and reload the config",
+        description: "Files are loaded in the order of their names, so a rename can change which duplicate is reported.",
+        params: fileParams,
+        body: {
+          type: "object",
+          properties: { to: { type: "string", description: "The new name, ending with .yaml or .yml" } },
+          required: ["to"],
+          additionalProperties: false,
+        },
+        response: responses(200, "The file and the reload", ref("ConfigChange"), 400, [404, "No such file"], ...configErrors, 503),
+      },
+    },
+    async (request, reply) =>
+      withFiles(reply, true, async (files) => {
+        const { name } = request.params;
+        const { to } = request.body;
+        await files.rename(name, to);
+        const { version } = await files.read(to);
+        request.log.info({ file: name, to }, "config file renamed");
+        return { file: { name: to, version }, reload: await deps.reload() };
+      }),
+  );
 }
 
 /**

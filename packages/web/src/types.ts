@@ -79,9 +79,39 @@ export interface DaemonStatus {
     path: string;
     loadedAt: number;
     lastReload?: ReloadResult;
+    /** Whether the config files can be read and changed over the API (`--config-edit`). */
+    editable: boolean;
   };
   /** Where snapshots are restored (`<restoreDir>/<short id>`); absent = restore is off. */
   restoreDir?: string;
+}
+
+/** `GET /api/config/files`; `directory: false` = a single file, which can only be edited. */
+export interface ConfigFileList {
+  directory: boolean;
+  files: Array<{ name: string; size: number; modifiedAt: number }>;
+}
+
+/** `GET /api/config/files/:name`; `version` is named when writing it back. */
+export interface ConfigFile {
+  name: string;
+  content: string;
+  version: string;
+}
+
+export interface ConfigDiagnostic {
+  severity: "error" | "warning";
+  message: string;
+  /** The file's name in the config; absent for a problem of no file. */
+  file?: string;
+  line?: number;
+  col?: number;
+}
+
+/** The answer to a change of the config files: the file as it is now (absent after a delete) and the reload. */
+export interface ConfigChange {
+  file?: { name: string; version: string };
+  reload: ReloadResult & { diagnostics: ConfigDiagnostic[] };
 }
 
 /** Data of `GET /api/events`. */

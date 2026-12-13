@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Route, Switch } from "wouter";
 import { ApiError } from "./api.js";
 import { Layout, type Connection } from "./components/Layout.js";
+import { Loading } from "./components/Loading.js";
 import { TokenForm } from "./components/TokenForm.js";
 import { CascadesPage } from "./pages/Cascades.js";
 import { ReposPage } from "./pages/Repos.js";
@@ -12,6 +13,9 @@ import { RepoPage, SnapshotPage } from "./pages/Repo.js";
 import { applyEvent } from "./queries.js";
 import { followEvents } from "./sse.js";
 import { useAuth } from "./token.js";
+
+// the editor (CodeMirror) is loaded only when the page is opened
+const ConfigPage = lazy(() => import("./pages/Config.js").then((m) => ({ default: m.ConfigPage })));
 
 export function createQueryClient(): QueryClient {
   return new QueryClient({
@@ -53,6 +57,11 @@ function SignedIn() {
         <Route path="/runs/:id">{(p) => <RunPage key={p.id} id={Number(p.id)} />}</Route>
         <Route path="/repos" component={ReposPage} />
         <Route path="/repos/:name">{(p) => <RepoPage key={p.name} repo={p.name} />}</Route>
+        <Route path="/config">
+          <Suspense fallback={<Loading />}>
+            <ConfigPage />
+          </Suspense>
+        </Route>
         <Route path="/repos/:name/snapshots/:id">{(p) => <SnapshotPage key={`${p.name}/${p.id}`} repo={p.name} id={p.id} />}</Route>
         <Route>
           <p className="text-sm text-zinc-500">No such page.</p>

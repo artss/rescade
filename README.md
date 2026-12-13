@@ -30,7 +30,8 @@ runs in progress finish with the config they started with), SIGTERM stops: runs 
 progress end as `interrupted`. Logs are JSON lines on stdout.
 
 Settings come from flags or the environment, never from the YAML: `--addr` / `RESCADE_ADDR`,
-`--config-dir` / `RESCADE_CONFIG_DIR`, `--data-dir` / `RESCADE_DATA_DIR`, `--restic` / `RESCADE_RESTIC`,
+`--config-dir` / `RESCADE_CONFIG_DIR`, `--config-edit` / `RESCADE_CONFIG_EDIT=1` (edit the config files from the web UI, see
+below), `--data-dir` / `RESCADE_DATA_DIR`, `--restic` / `RESCADE_RESTIC`,
 `--restore-dir` / `RESCADE_RESTORE_DIR` (the directory to restore into, created if missing; unset = restore is off), `--token-file` / `RESCADE_TOKEN_FILE` (or the token itself in `RESCADE_TOKEN`), `--log-level` /
 `RESCADE_LOG_LEVEL`, `RESCADE_REPO_CHECK_TIMEOUT` (default `2m`), `RESCADE_ALLOWED_HOSTS` (Host header
 values to accept: `host:port` on that port, `host` on any; unset = any host), `RESCADE_CORS_ORIGINS`,
@@ -40,6 +41,7 @@ The API lives under `/api` and needs `Authorization: Bearer <token>` on every re
 `GET /api/status`, `GET /api/cascades`, `GET /api/runs?cascade=&limit=&before=`, `GET /api/runs/:id`,
 `GET /api/runs/:id/log?step=&after=`, `POST /api/cascades/:name/run`, `POST /api/runs/:id/cancel`,
 `POST /api/reload`, `POST /api/notifications/:name/test`,
+`GET /api/config/files`, `GET|PUT|DELETE /api/config/files/:name`, `POST /api/config/files/:name/rename` (with `--config-edit`),
 `GET /api/repos`, `GET /api/repos/:name/snapshots`, `GET /api/repos/:name/snapshots/:id/ls?path=`,
 `POST /api/repos/:name/snapshots/:id/restore` (body `{ "paths": [...] }`, optional), `GET /api/summary` (flat counts for dashboards), `GET /api/events?run=|cascade=` (server-sent events). The OpenAPI document is at
 `/api/openapi.json`, Swagger UI at `/api/docs` and the health check at `/api/health`, all without the token.
@@ -51,6 +53,12 @@ The daemon serves it on its own address (`http://127.0.0.1:8765/` by default) wh
 (`pnpm build`). It asks for the API token once per tab ("Remember" keeps it in the browser) and shows
 cascades, runs with live logs, repos and their locks; Reload config in the header rereads the config, and a
 warning stays on screen while a reload failed.
+
+With `--config-edit` (`RESCADE_CONFIG_EDIT=1`) a Config page lists the config files (add, rename, delete) and edits
+them in a YAML editor. Every save writes the file and reloads the config; errors and warnings show below the editor
+and in the text. A config with errors is saved all the same and the one loaded before stays in use, so fix it before
+the daemon restarts. A save over a file changed on disk since it was opened is refused. This is off by default:
+with it, anyone with the token can make the daemon run any command (a `run` step) as its user, root in the image.
 To work on it, `pnpm --filter @rescade/web dev` serves it with Vite and proxies `/api` to `$RESCADE_URL`.
 
 <img height="240" alt="image" src="https://github.com/user-attachments/assets/b30336b8-de3b-47f6-a75b-9be179cbc456" />
@@ -72,6 +80,7 @@ mounted read-only, history and restic's cache in a volume.
   `/host/home` in `sets`). `rescade restore` keeps the prefix: files land in
   `<restore dir>/<short id>/host/home/...`; to put them back in place, `restic restore <id>:/host/home --target /home`.
 - For `rescade restore`, mount a writable directory and point `RESCADE_RESTORE_DIR` at it.
+- To edit the config from the web UI, mount it writable (without `:ro`) and set `RESCADE_CONFIG_EDIT: "1"`.
 - The daemon runs as root so that restic can read any source file.
 - Docker Desktop on macOS cannot back up bind-mounted host directories: restic sets `O_NOATIME` on each file it
   reads, and Docker Desktop's file sharing then fails every read with `input/output error`. Named volumes work

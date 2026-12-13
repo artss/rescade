@@ -32,6 +32,7 @@ describe("daemon settings", () => {
       port: 9000,
       dataDir: "/d",
       configDir: "config",
+      configEdit: false,
       restic: "restic",
       shoutrrr: "shoutrrr",
       token: "t",
@@ -100,6 +101,14 @@ describe("daemon settings", () => {
     await expect(readSettings(["--log-level", "loud"], env, () => {})).rejects.toThrow('unknown log level "loud"');
     await expect(readSettings([], { ...env, RESCADE_REPO_CHECK_TIMEOUT: "soon" }, () => {})).rejects.toThrow("RESCADE_REPO_CHECK_TIMEOUT");
     await expect(readSettings(["--bogus"], env, () => {})).rejects.toThrow(SettingsError);
+  });
+
+  it("turns config editing on by the flag or the environment", async () => {
+    const env = { RESCADE_TOKEN: "t" };
+    expect(await readSettings(["--config-edit"], env, () => {})).toMatchObject({ configEdit: true });
+    expect(await readSettings([], { ...env, RESCADE_CONFIG_EDIT: "true" }, () => {})).toMatchObject({ configEdit: true });
+    expect(await readSettings([], { ...env, RESCADE_CONFIG_EDIT: "0" }, () => {})).toMatchObject({ configEdit: false });
+    await expect(readSettings([], { ...env, RESCADE_CONFIG_EDIT: "maybe" }, () => {})).rejects.toThrow("RESCADE_CONFIG_EDIT");
   });
 
   it("reads the public URL of the web UI without a trailing slash", async () => {

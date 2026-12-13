@@ -4,6 +4,9 @@ import { mergeLog, type LogData } from "./log.js";
 import { RUNS_PAGE } from "./paging.js";
 import type {
   CascadeView,
+  ConfigChange,
+  ConfigFile,
+  ConfigFileList,
   DaemonStatus,
   LogRecord,
   ReloadResult,
@@ -27,6 +30,8 @@ export const keys = {
   snapshots: (repo: string) => ["snapshots", repo] as const,
   allSnapshots: ["snapshots"] as const,
   snapshotDir: (repo: string, id: string, path: string) => ["snapshot-dir", repo, id, path] as const,
+  configFiles: ["config-files"] as const,
+  configFile: (name: string) => ["config-file", name] as const,
 };
 
 export const isActive = (status: RunRecord["status"]) => status === "running" || status === "queued";
@@ -168,3 +173,44 @@ export const canRerunLast = (run: RunRecord | null) =>
 
 export const useCancelRun = () =>
   useMutation({ mutationFn: (id: number) => request<{ cancelling: boolean }>("POST", `/runs/${id}/cancel`) });
+
+const configPath = (name: string) => `/config/files/${encodeURIComponent(name)}`;
+
+export const useConfigFiles = () =>
+  useQuery({ queryKey: keys.configFiles, queryFn: () => request<ConfigFileList>("GET", "/config/files") });
+
+/** Asked for whenever a file is opened, so a file without unsaved changes shows what is on disk. */
+export const useConfigFile = (name: string | undefined) =>
+  useQuery({
+    queryKey: keys.configFile(name ?? ""),
+    queryFn: () => request<ConfigFile>("GET", configPath(name!)),
+    enabled: name !== undefined,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+  });
+
+export type ConfigAction =
+  | { kind: "write"; name: string; content: string; version?: string }
+  | { kind: "rename"; name: string; to: string }
+  | { kind: "delete"; name: string };
+
+/**
+ * Changes the config files; the daemon reloads the config after each change, so everything else on screen is
+ * asked for again (file contents are left to the page, which keeps unsaved changes).
+ */
+export function useConfigChange() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (a: ConfigAction): Promise<ConfigChange> => {
+      switch (a.kind) {
+        case "write":
+          return request("PUT", configPath(a.name), undefined, { content: a.content, ...(a.version !== undefined && { version: a.version }) });
+        case "rename":
+          return request("POST", `${configPath(a.name)}/rename`, undefined, { to: a.to });
+        case "delete":
+          return request("DELETE", configPath(a.name));
+      }
+    },
+    onSettled: () => qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "config-file" }),
+  });
+}

@@ -293,8 +293,9 @@ const Status = {
         path: { type: "string", description: "The config directory or file" },
         loadedAt: { ...epochMs, description: "When the config in use was loaded" },
         lastReload: { $ref: "Reload#", description: "The latest reload (SIGHUP or `POST /api/reload`); absent until there was one" },
+        editable: { type: "boolean", description: "Whether the config files can be read and changed over the API (`--config-edit`)" },
       },
-      required: ["path", "loadedAt"],
+      required: ["path", "loadedAt", "editable"],
     },
     restoreDir: {
       type: "string",
@@ -302,6 +303,78 @@ const Status = {
     },
   },
   required: ["version", "startedAt", "config"],
+} as const;
+
+const ConfigFileInfo = {
+  $id: "ConfigFileInfo",
+  type: "object",
+  properties: {
+    name: { type: "string" },
+    size: { type: "integer", description: "Bytes" },
+    modifiedAt: epochMs,
+  },
+  required: ["name", "size", "modifiedAt"],
+} as const;
+
+const ConfigFileList = {
+  $id: "ConfigFileList",
+  type: "object",
+  properties: {
+    directory: {
+      type: "boolean",
+      description: "false: the config is a single file, which can be edited but not renamed or deleted, and no files can be added",
+    },
+    files: { type: "array", items: { $ref: "ConfigFileInfo#" }, description: "In the order they are loaded" },
+  },
+  required: ["directory", "files"],
+} as const;
+
+const configVersion = { type: "string", description: "Hash of the content, to name when changing the file" } as const;
+
+const ConfigFile = {
+  $id: "ConfigFile",
+  type: "object",
+  properties: { name: { type: "string" }, content: { type: "string" }, version: configVersion },
+  required: ["name", "content", "version"],
+} as const;
+
+const ConfigDiagnostic = {
+  $id: "ConfigDiagnostic",
+  type: "object",
+  properties: {
+    severity: { type: "string", enum: ["error", "warning"] },
+    message: { type: "string" },
+    file: { type: "string", description: "Name of the file in the config; absent for a problem of no file" },
+    line: { type: "integer", description: "1-based" },
+    col: { type: "integer", description: "1-based" },
+  },
+  required: ["severity", "message"],
+} as const;
+
+const ConfigChange = {
+  $id: "ConfigChange",
+  type: "object",
+  description: "A change of the config files and the reload that followed it",
+  properties: {
+    file: {
+      type: "object",
+      description: "The file as written or renamed; absent after a delete",
+      properties: { name: { type: "string" }, version: configVersion },
+      required: ["name", "version"],
+    },
+    reload: {
+      type: "object",
+      description: "The reload, as `POST /api/reload` answers, with errors and warnings by file",
+      properties: {
+        at: epochMs,
+        ok: { type: "boolean", description: "false: the config had errors and the one loaded before stays in use" },
+        errors: { type: "array", items: { type: "string" }, description: "file:line:col: message" },
+        diagnostics: { type: "array", items: { $ref: "ConfigDiagnostic#" } },
+      },
+      required: ["at", "ok", "errors", "diagnostics"],
+    },
+  },
+  required: ["reload"],
 } as const;
 
 const count = (description: string) => ({ type: "integer", description }) as const;
@@ -440,6 +513,11 @@ export const schemas = [
   Reload,
   NotificationTest,
   Status,
+  ConfigFileInfo,
+  ConfigFileList,
+  ConfigFile,
+  ConfigDiagnostic,
+  ConfigChange,
   Summary,
   Snapshot,
   SnapshotEntry,
