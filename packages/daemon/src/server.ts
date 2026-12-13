@@ -283,14 +283,14 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     {
       schema: {
         summary: "Send a test message through a notification of the config",
-        description: "Sent once, without retries; a refusal of Telegram (wrong token or chat) is the error text.",
+        description: "Sent once through shoutrrr, without retries; what shoutrrr said (a refusal of the service, a bad URL) is the error text.",
         params: nameParams,
         response: responses(
           200,
-          "Telegram took the message",
+          "The service took the message",
           ref("NotificationTest"),
           [404, "No such notification"],
-          [502, "Telegram refused the message or could not be reached"],
+          [502, "The service refused the message or could not be reached, or shoutrrr failed"],
         ),
       },
     },

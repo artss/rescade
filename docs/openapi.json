@@ -793,7 +793,7 @@
         "properties": {
           "sentAt": {
             "type": "integer",
-            "description": "When Telegram took the message"
+            "description": "When the service took the message"
           }
         },
         "required": [
@@ -1258,7 +1258,7 @@
     "/api/notifications/{name}/test": {
       "post": {
         "summary": "Send a test message through a notification of the config",
-        "description": "Sent once, without retries; a refusal of Telegram (wrong token or chat) is the error text.",
+        "description": "Sent once through shoutrrr, without retries; what shoutrrr said (a refusal of the service, a bad URL) is the error text.",
         "parameters": [
           {
             "schema": {
@@ -1271,7 +1271,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Telegram took the message",
+            "description": "The service took the message",
             "content": {
               "application/json": {
                 "schema": {
@@ -1311,7 +1311,7 @@
             }
           },
           "502": {
-            "description": "Telegram refused the message or could not be reached",
+            "description": "The service refused the message or could not be reached, or shoutrrr failed",
             "content": {
               "application/json": {
                 "schema": {

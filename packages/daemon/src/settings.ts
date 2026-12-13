@@ -15,6 +15,8 @@ export interface Settings {
   configDir: string;
   dataDir: string;
   restic: string;
+  /** shoutrrr binary for notifications. */
+  shoutrrr: string;
   /** Absolute; snapshots are restored into `<restoreDir>/<short id>`. Undefined = restore is off. */
   restoreDir?: string;
   repoCheckTimeoutMs?: number;
@@ -36,13 +38,14 @@ export const USAGE = `rescaded - the rescade daemon
 
 Usage:
   rescaded [--addr <host:port>] [--config-dir <path>] [--data-dir <path>] [--restic <path>]
-           [--restore-dir <path>] [--token-file <path>] [--log-level <level>]
+           [--shoutrrr <path>] [--restore-dir <path>] [--token-file <path>] [--log-level <level>]
 
 Options (and the environment variables they override):
   --addr <host:port>    where the API listens (RESCADE_ADDR, default ${DEFAULT_ADDR})
   --config-dir <path>   directory with *.yaml files, or a single file (RESCADE_CONFIG_DIR, default ./config)
   --data-dir <path>     run history (RESCADE_DATA_DIR, default ${DEFAULT_DATA_DIR})
   --restic <path>       restic binary (RESCADE_RESTIC, default restic)
+  --shoutrrr <path>     shoutrrr binary for notifications (RESCADE_SHOUTRRR, default shoutrrr)
   --restore-dir <path>  directory to restore snapshots into, as <path>/<short id>; created if missing
                         (RESCADE_RESTORE_DIR; unset = restore is off)
   --token-file <path>   API token (RESCADE_TOKEN_FILE, default ${DEFAULT_TOKEN_FILE});
@@ -84,6 +87,7 @@ export async function readSettings(
         "config-dir": { type: "string" },
         "data-dir": { type: "string" },
         restic: { type: "string" },
+        shoutrrr: { type: "string" },
         "restore-dir": { type: "string" },
         "token-file": { type: "string" },
         "log-level": { type: "string" },
@@ -122,6 +126,7 @@ export async function readSettings(
     configDir: pick(values["config-dir"], "RESCADE_CONFIG_DIR", "config"),
     dataDir: pick(values["data-dir"], "RESCADE_DATA_DIR", DEFAULT_DATA_DIR),
     restic: pick(values.restic, "RESCADE_RESTIC", "restic"),
+    shoutrrr: pick(values.shoutrrr, "RESCADE_SHOUTRRR", "shoutrrr"),
     ...(await restoreDir(values["restore-dir"] ?? (env.RESCADE_RESTORE_DIR || undefined))),
     repoCheckTimeoutMs: durationVar("RESCADE_REPO_CHECK_TIMEOUT"),
     historyRetentionMs: durationVar("RESCADE_HISTORY_RETENTION", DEFAULT_HISTORY_RETENTION),

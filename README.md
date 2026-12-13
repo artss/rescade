@@ -132,25 +132,32 @@ See `examples/config` for a complete example.
 
 ## Notifications
 
-Telegram messages when a run fails, is interrupted or ends with a warning, when it works again after
-that, when a config reload fails and when a repo gets a problem (unreachable, wrong password...):
+Messages when a run fails, is interrupted or ends with a warning, when it works again after that, when a
+config reload fails and when a repo gets a problem (unreachable, wrong password...). They are sent through
+[shoutrrr](https://shoutrrr.nickfedor.com/services/overview/), so anything it supports works: Telegram,
+Discord, Slack, ntfy, Gotify, email and more. The image ships shoutrrr; elsewhere put it in `PATH` or point
+`--shoutrrr` / `RESCADE_SHOUTRRR` at it.
 
 ```yaml
 notifications:
   ops:
-    type: telegram
-    token: ${TELEGRAM_BOT_TOKEN}   # from @BotFather; add the bot to the chat
-    chat: "-1001234567890"         # chat id or "@channel"
-    thread: 12                     # optional: a topic in a forum group (a number, or ${VAR}; empty = none)
+    url: ${NOTIFY_URL}             # a shoutrrr URL; it holds secrets, so keep it in the environment
     events: [failed, interrupted]  # optional; default: failed, interrupted, warning, recovered,
                                    # reload-failed, repo-problem; also skipped, cancelled, success
     cascades: [system]             # optional: only these cascades (and restores and checks of their repos)
 ```
 
-Failed restores are told too. A repo is reported when it goes from ok to a problem and when it is ok
-again, not on every check. Messages carry the host name and, with `RESCADE_PUBLIC_URL` set, a link to the
-run. Sending never holds up a run; a message Telegram does not take after 3 attempts is logged and dropped.
-Check the setup with `rescade notify-test ops`.
+For Telegram: `NOTIFY_URL=telegram://123456:ABC-token@telegram?chats=-1001234567890` (the bot from
+@BotFather, added to the chat; `chats=-100...:12` for a topic in a forum group, `@channel` works too).
+
+Messages are plain text with a title (the first line: what happened). Failed restores are told too.
+A repo is reported when it goes from ok to a problem and when it is ok again, not on every check.
+Messages carry the host name and, with `RESCADE_PUBLIC_URL` set, a link to the run. Sending never holds
+up a run; a message the service does not take after 3 attempts is logged and dropped. Check the setup
+with `rescade notify-test ops`.
+
+Earlier versions had `type: telegram` with `token`, `chat` and `thread`; such a config is now an
+error that says how to write the URL instead.
 
 ## How runs behave
 

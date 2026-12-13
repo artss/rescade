@@ -277,7 +277,7 @@ const Reload = {
 const NotificationTest = {
   $id: "NotificationTest",
   type: "object",
-  properties: { sentAt: { ...epochMs, description: "When Telegram took the message" } },
+  properties: { sentAt: { ...epochMs, description: "When the service took the message" } },
   required: ["sentAt"],
 } as const;
 

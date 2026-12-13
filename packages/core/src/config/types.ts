@@ -128,20 +128,13 @@ export const DEFAULT_NOTIFY_EVENTS: readonly NotifyEvent[] = [
   "repo-problem",
 ];
 
-export interface TelegramNotification {
-  type: "telegram";
-  /** Bot token from @BotFather. */
-  token: string;
-  /** Chat id or "@channel". */
-  chat: string;
-  /** Topic in a forum group (`message_thread_id`). */
-  thread?: number;
+export interface Notification {
+  /** Where to send, as a shoutrrr URL ("telegram://...", "discord://..."); holds secrets. */
+  url: string;
   events: NotifyEvent[];
   /** Only about these cascades (and their repos); absent = all. */
   cascades?: string[];
 }
-
-export type Notification = TelegramNotification;
 
 export interface Config {
   repos: Record<string, Repo>;
