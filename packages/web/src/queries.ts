@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { request, send } from "./api.js";
 import { mergeLog, type LogData } from "./log.js";
 import { RUNS_PAGE } from "./paging.js";
@@ -198,6 +198,22 @@ export const useConfigFile = (name: string | undefined) =>
     enabled: name !== undefined,
     staleTime: 0,
     refetchOnWindowFocus: false,
+  });
+
+const textsByName = (results: { data?: ConfigFile }[]): Record<string, string> =>
+  Object.fromEntries(results.flatMap((r) => (r.data ? [[r.data.name, r.data.content]] : [])));
+
+/** The contents of these config files as they are on disk, by name; a file not read yet is left out. */
+export const useConfigTexts = (names: string[]): Record<string, string> =>
+  useQueries({
+    queries: names.map((name) => ({
+      queryKey: keys.configFile(name),
+      queryFn: () => request<ConfigFile>("GET", configPath(name)),
+      staleTime: 0,
+      refetchOnWindowFocus: false,
+    })),
+    // a function of its own keeps the result the same object while the answers stay the same
+    combine: textsByName,
   });
 
 export type ConfigAction =

@@ -8,7 +8,7 @@ import { EditorView, hoverTooltip, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 import { useEffect, useRef } from "react";
 import type { ConfigDiagnostic } from "../types.js";
-import { describeAt, suggest, validate, type JsonSchema } from "../yamlSchema.js";
+import { describeAt, suggest, validate, type JsonSchema, type Names } from "../yamlSchema.js";
 
 export interface Jump {
   line: number;
@@ -62,7 +62,8 @@ function lintBySchema(view: EditorView, schema: JsonSchema): void {
 /**
  * A CodeMirror editor for YAML. The editor is made anew when `docKey` changes (another file, or the file loaded
  * again from disk); in between it keeps its own text, undo history and cursor, and tells changes through `onChange`.
- * With a `schema` it completes keys and values, describes keys on hover and marks what does not fit as you type.
+ * With a `schema` it completes keys and values (names of repos, sets and cascades from the text and from `names`,
+ * which are the other files'), describes keys on hover and marks what does not fit as you type.
  * `diagnostics` are the daemon's (undefined: none yet); they replace the schema's markers. Ctrl/Cmd+S calls `onSave`.
  */
 export function YamlEditor({
@@ -70,6 +71,7 @@ export function YamlEditor({
   doc,
   label,
   schema,
+  names,
   diagnostics,
   jump,
   onChange,
@@ -79,6 +81,7 @@ export function YamlEditor({
   doc: string;
   label: string;
   schema?: JsonSchema;
+  names?: Names;
   diagnostics?: ConfigDiagnostic[];
   jump?: Jump;
   onChange: (text: string) => void;
@@ -86,15 +89,15 @@ export function YamlEditor({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  const latest = useRef({ doc, schema, onChange, onSave });
-  latest.current = { doc, schema, onChange, onSave };
+  const latest = useRef({ doc, schema, names, onChange, onSave });
+  latest.current = { doc, schema, names, onChange, onSave };
 
   useEffect(() => {
     const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const complete = (ctx: CompletionContext): CompletionResult | null => {
       const s = latest.current.schema;
-      const found = s && suggest(ctx.state.doc.toString(), ctx.pos, s);
+      const found = s && suggest(ctx.state.doc.toString(), ctx.pos, s, latest.current.names);
       if (!found) return null;
       return { from: found.from, options: found.options.map((o) => ({ label: o.label, apply: o.apply, type: o.type, ...(o.info !== undefined && { info: o.info }) })), validFor: /^[\w.-]*$/ };
     };

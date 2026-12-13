@@ -763,4 +763,18 @@ describe("JSON Schema for editors", () => {
     expect(steps[5].properties.run.properties.command.anyOf).toHaveLength(2);
     expect(steps[0].properties.backup.properties.set.description).toBe("The set to back up");
   });
+
+  it("marks the fields that name another entry with the section the name is from", async () => {
+    const { configJsonSchema } = await import("../src/index.js");
+    const s = configJsonSchema() as any;
+    const steps = s.properties.cascades.anyOf[0].additionalProperties.properties.steps.items.anyOf;
+    expect(steps[0].properties.backup.properties.set["x-ref"]).toBe("sets");
+    expect(steps[0].properties.backup.properties.repo["x-ref"]).toBe("repos");
+    expect(steps[0].properties.backup.properties.tags.items["x-ref"]).toBeUndefined();
+    expect(steps[4].properties.copy.properties.to["x-ref"]).toBe("repos");
+    expect(steps[5].properties.run.properties.lock.items["x-ref"]).toBe("repos");
+    expect(s.properties.repos.anyOf[0].additionalProperties.properties.from["x-ref"]).toBe("repos");
+    expect(s.properties.repos.anyOf[0].additionalProperties.properties.path["x-ref"]).toBeUndefined();
+    expect(s.properties.notifications.anyOf[0].additionalProperties.properties.cascades.items["x-ref"]).toBe("cascades");
+  });
 });

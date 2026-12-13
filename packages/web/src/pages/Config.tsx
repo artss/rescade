@@ -1,13 +1,14 @@
 import { mdiContentSave, mdiDeleteOutline, mdiFileDocumentOutline, mdiPencilOutline, mdiPlus, mdiUndo } from "@mdi/js";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useLocation, useSearch } from "wouter";
-import { checkConfig, useConfigChange, useConfigFile, useConfigFiles, useConfigSchema, type ConfigAction } from "../queries.js";
+import { checkConfig, useConfigChange, useConfigFile, useConfigFiles, useConfigSchema, useConfigTexts, type ConfigAction } from "../queries.js";
 import type { ConfigChange, ConfigDiagnostic, ReloadResult } from "../types.js";
 import { Button } from "../components/Button.js";
 import { ErrorBox } from "../components/ErrorBox.js";
 import { Icon } from "../components/Icon.js";
 import { Loading } from "../components/Loading.js";
 import { YamlEditor, type Jump } from "../components/YamlEditor.js";
+import { mergeNames, namesIn } from "../yamlSchema.js";
 
 /** A file as opened in the editor: its text there and what is on disk (`saved`, `version`). */
 interface Draft {
@@ -107,6 +108,12 @@ export function ConfigPage() {
       ac.abort();
     };
   }, [unsaved, listed]);
+
+  // names of repos, sets and cascades in the other files, for completion; the editor adds those of its own text
+  const others = list.map((f) => f.name).filter((n) => n !== selected);
+  const onDisk = useConfigTexts(others);
+  const otherTexts = JSON.stringify(others.map((n) => drafts[n]?.text ?? onDisk[n] ?? ""));
+  const names = useMemo(() => mergeNames(...(JSON.parse(otherTexts) as string[]).map(namesIn)), [otherTexts]);
 
   // the same array while nothing changes: the editor moves its markers along with edits until new ones come
   const markers = useMemo(() => problems?.diagnostics.filter((d) => d.file === selected), [problems, selected]);
@@ -274,6 +281,7 @@ export function ConfigPage() {
                 doc={draft.text}
                 label={`Content of ${selected}`}
                 {...(schema && { schema })}
+                names={names}
                 {...(markers && { diagnostics: markers })}
                 {...(jump?.file === selected && { jump })}
                 onChange={(text) => setDrafts((all) => (all[selected] ? { ...all, [selected]: { ...all[selected], text } } : all))}

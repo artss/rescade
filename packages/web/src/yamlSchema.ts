@@ -16,7 +16,15 @@ export interface JsonSchema {
   items?: JsonSchema;
   anyOf?: JsonSchema[];
   oneOf?: JsonSchema[];
+  /** The field names an entry of this section (rescade's own mark). */
+  "x-ref"?: RefSection;
 }
+
+export type RefSection = "repos" | "sets" | "cascades";
+const REF_SECTIONS: RefSection[] = ["repos", "sets", "cascades"];
+
+/** Entry names by section, in the order they appear. */
+export type Names = Partial<Record<RefSection, string[]>>;
 
 /** A problem found by the schema, as offsets in the text. */
 export interface SchemaProblem {
@@ -252,7 +260,6 @@ export function contextAt(text: string, pos: number): Context | undefined {
   if (stack.length > 0) {
     for (const s of stack) path = [...path, ...s.split("\u0000").filter((p) => p !== "")];
     rest = rest.slice(segment);
-    if (stack.at(-1)!.endsWith("[]")) return undefined; // a list item: no keys there
   }
 
   const word = /^\s*([\w.-]*)$/.exec(rest);
@@ -283,34 +290,74 @@ export interface Suggestion {
   label: string;
   /** What goes into the text. */
   apply: string;
-  type: "property" | "enum" | "keyword";
+  type: "property" | "enum" | "keyword" | "variable";
   info?: string;
 }
 
-/** Keys a mapping can have, or values a key can take, at `pos`. */
-export function suggest(text: string, pos: number, schema: JsonSchema): { from: number; options: Suggestion[] } | undefined {
+/** The names of the entries a file has, sections that are not mappings left out; text that does not parse gives what it can. */
+export function namesIn(text: string): Names {
+  const names: Names = {};
+  const doc = parseDocument(text);
+  if (!isMap(doc.contents)) return names;
+  for (const section of REF_SECTIONS) {
+    const entries = doc.contents.get(section, true);
+    if (!isMap(entries)) continue;
+    const keys = entries.items.flatMap((p) => (isScalar(p.key) && typeof p.key.value === "string" ? [p.key.value] : []));
+    if (keys.length > 0) names[section] = keys;
+  }
+  return names;
+}
+
+/** All names of several files, each once. */
+export function mergeNames(...all: Names[]): Names {
+  const merged: Names = {};
+  for (const section of REF_SECTIONS) {
+    const list = [...new Set(all.flatMap((n) => n[section] ?? []))];
+    if (list.length > 0) merged[section] = list;
+  }
+  return merged;
+}
+
+/** Values a schema takes: from its list, true/false, or names of the entries it refers to (except the entry itself). */
+function valuesOf(s: JsonSchema, names: Names, path: SchemaPath): Suggestion[] {
+  const ref = s["x-ref"];
+  if (ref) {
+    const own = path[0] === ref ? path[1] : undefined;
+    return (names[ref] ?? []).filter((n) => n !== own).map((n) => ({ label: n, apply: n, type: "variable" as const }));
+  }
+  if (s.enum) return s.enum.map((v) => ({ label: String(v), apply: String(v), type: "enum" as const }));
+  if (typesOf(s).includes("boolean")) return ["true", "false"].map((v) => ({ label: v, apply: v, type: "keyword" as const }));
+  return [];
+}
+
+/**
+ * Keys a mapping can have, or values a key or a list item can take, at `pos`. Where a field names another entry,
+ * the names are those in `text` and in `names` (the other files).
+ */
+export function suggest(text: string, pos: number, schema: JsonSchema, names: Names = {}): { from: number; options: Suggestion[] } | undefined {
   const ctx = contextAt(text, pos);
   if (!ctx) return undefined;
   const options: Suggestion[] = [];
   const seen = new Set<string>();
+  const add = (o: Suggestion) => {
+    if (seen.has(o.label)) return;
+    seen.add(o.label);
+    options.push(o);
+  };
+  let all: Names | undefined;
+  const values = (path: SchemaPath) => {
+    for (const s of schemasAt(schema, path)) valuesOf(s, (all ??= mergeNames(namesIn(text), names)), path).forEach(add);
+  };
   if (ctx.kind === "key") {
     for (const s of schemasAt(schema, ctx.path)) {
       for (const [key, p] of Object.entries(s.properties ?? {})) {
-        if (seen.has(key)) continue;
-        seen.add(key);
-        options.push({ label: key, apply: `${key}: `, type: "property", ...(descriptionOf(p) && { info: descriptionOf(p) }) });
+        add({ label: key, apply: `${key}: `, type: "property", ...(descriptionOf(p) && { info: descriptionOf(p) }) });
       }
     }
+    // a list item: `- ho` or `[a, ho`
+    if (ctx.path.at(-1) === "[]") values(ctx.path);
   } else {
-    for (const s of schemasAt(schema, [...ctx.path, ctx.key])) {
-      const values = s.enum ?? (typesOf(s).includes("boolean") ? [true, false] : []);
-      for (const v of values) {
-        const label = String(v);
-        if (seen.has(label)) continue;
-        seen.add(label);
-        options.push({ label, apply: label, type: s.enum ? "enum" : "keyword" });
-      }
-    }
+    values([...ctx.path, ctx.key]);
   }
   return options.length > 0 ? { from: ctx.from, options } : undefined;
 }

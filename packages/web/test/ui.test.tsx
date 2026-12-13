@@ -515,6 +515,14 @@ describe("config page", () => {
       startCompletion(view);
     });
     await waitFor(() => expect(currentCompletions(view.state).map((c) => c.label)).toContain("on-busy"), wait);
+
+    // names of repos come from the other files too: these are in rescade.yaml
+    act(() => {
+      const insert = "-busy: wait\n    steps:\n      - copy: { from: ";
+      view.dispatch({ changes: { from: view.state.doc.length, insert }, selection: { anchor: view.state.doc.length + insert.length } });
+      startCompletion(view);
+    });
+    await waitFor(() => expect(currentCompletions(view.state).map((c) => c.label)).toEqual(["a", "b"]), wait);
   }, 20_000);
 
   it("refuses to save over a change made on disk meanwhile, and reverts to what is there", async () => {
