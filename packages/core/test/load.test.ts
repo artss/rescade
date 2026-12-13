@@ -736,3 +736,31 @@ describe("misc", () => {
     expect(r.config).toBeUndefined();
   });
 });
+
+describe("unsaved edits", () => {
+  it("reads overrides instead of the files on disk", async () => {
+    await write({ "a.yaml": REPOS, "b.yaml": "cascades:\n  c:\n    steps:\n      - check: { repo: a }\n" });
+    const edited = "cascades:\n  c:\n    steps:\n      - check: { repo: nope }\n";
+    const r = await load(undefined, { overrides: { [path.join(dir, "b.yaml")]: edited, [path.join(dir, "absent.yaml")]: "x: [" } });
+    expect(lines(r)).toEqual([expect.stringMatching(/^b\.yaml:4:\d+: error: .*"nope"/)]);
+    expect((await load()).ok).toBe(true);
+  });
+});
+
+describe("JSON Schema for editors", () => {
+  it("describes the file format, every step action and the fields", async () => {
+    const { configJsonSchema } = await import("../src/index.js");
+    const s = configJsonSchema() as any;
+    expect(s.additionalProperties).toBe(false);
+    expect(Object.keys(s.properties)).toEqual(["repos", "sets", "cascades", "notifications"]);
+    const repo = s.properties.repos.anyOf[0].additionalProperties;
+    expect(repo.required).toEqual(["path", "password"]);
+    expect(repo.properties.path.description).toContain("restic");
+    const cascade = s.properties.cascades.anyOf[0].additionalProperties;
+    expect(cascade.properties["on-busy"].enum).toEqual(["wait", "skip"]);
+    const steps = cascade.properties.steps.items.anyOf;
+    expect(steps.map((a: any) => a.required)).toEqual([["backup"], ["retain"], ["prune"], ["check"], ["copy"], ["run"]]);
+    expect(steps[5].properties.run.properties.command.anyOf).toHaveLength(2);
+    expect(steps[0].properties.backup.properties.set.description).toBe("The set to back up");
+  });
+});

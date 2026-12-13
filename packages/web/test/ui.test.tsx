@@ -1,5 +1,7 @@
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { currentCompletions, startCompletion } from "@codemirror/autocomplete";
+import { forEachDiagnostic } from "@codemirror/lint";
 import { EditorView } from "@codemirror/view";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -478,6 +480,42 @@ describe("config page", () => {
     expect(screen.getByRole("button", { name: "rescade.yaml" }).getAttribute("aria-current")).toBe("true");
     expect(location.search).toBe("");
   });
+
+  it("marks what the schema finds while typing, then what the daemon finds, without writing anything", async () => {
+    const file = path.join(configDir(), "zz-live.yaml");
+    await writeFile(file, "# live\n");
+    renderApp("/config?file=zz-live.yaml");
+    const view = await editor("zz-live.yaml");
+    await waitFor(() => expect(view.state.doc.toString()).toBe("# live\n"), wait);
+    const markers = () => {
+      const found: string[] = [];
+      forEachDiagnostic(view.state, (d, from) => found.push(`${d.source}:${view.state.doc.lineAt(from).number}: ${d.message}`));
+      return found;
+    };
+    typeInto(view, "cascades:\n  c:\n    on-busy: later\n    steps:\n      - check: { repo: nope }\n");
+    // the schema knows the values of on-busy, not the repos
+    await waitFor(() => expect(markers()).toEqual(["schema:3: expected one of: wait, skip"]), wait);
+    // the daemon's marker takes the place of the schema's
+    await waitFor(() => expect(markers()).toEqual([expect.stringMatching(/^rescaded:3: .*"wait"\|"skip"/)]), wait);
+    // the schema does not know the repos, the daemon does
+    act(() => {
+      const line = view.state.doc.line(3);
+      view.dispatch({ changes: { from: line.from, to: line.to, insert: "    on-busy: wait" } });
+    });
+    await waitFor(() => expect(markers()).toEqual([expect.stringMatching(/^rescaded:5: .*"nope"/)]), wait);
+    const list = screen.getByRole("list", { name: "Config problems" });
+    expect(within(list).getByRole("button", { name: /^zz-live\.yaml:5:\d+: error: .*"nope"/ })).toBeDefined();
+    expect(screen.getByText("Problems, unsaved changes included:")).toBeDefined();
+    expect(await readFile(file, "utf8")).toBe("# live\n");
+
+    // completion of the keys a cascade can have
+    act(() => {
+      const insert = "  d:\n    on";
+      view.dispatch({ changes: { from: view.state.doc.length, insert }, selection: { anchor: view.state.doc.length + insert.length } });
+      startCompletion(view);
+    });
+    await waitFor(() => expect(currentCompletions(view.state).map((c) => c.label)).toContain("on-busy"), wait);
+  }, 20_000);
 
   it("refuses to save over a change made on disk meanwhile, and reverts to what is there", async () => {
     const file = path.join(configDir(), "zz-conflict.yaml");

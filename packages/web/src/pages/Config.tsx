@@ -1,8 +1,8 @@
 import { mdiContentSave, mdiDeleteOutline, mdiFileDocumentOutline, mdiPencilOutline, mdiPlus, mdiUndo } from "@mdi/js";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useLocation, useSearch } from "wouter";
-import { useConfigChange, useConfigFile, useConfigFiles, type ConfigAction } from "../queries.js";
-import type { ConfigChange, ConfigDiagnostic } from "../types.js";
+import { checkConfig, useConfigChange, useConfigFile, useConfigFiles, useConfigSchema, type ConfigAction } from "../queries.js";
+import type { ConfigChange, ConfigDiagnostic, ReloadResult } from "../types.js";
 import { Button } from "../components/Button.js";
 import { ErrorBox } from "../components/ErrorBox.js";
 import { Icon } from "../components/Icon.js";
@@ -24,6 +24,16 @@ type Drafts = Record<string, Draft>;
 let keptDrafts: Drafts = {};
 let draftKeys = 0;
 
+/** The daemon checks the unsaved changes this long after the typing stops. */
+const CHECK_DELAY_MS = 600;
+
+/** What the daemon found last, by a check of the unsaved changes or by the reload after a save. */
+interface Problems {
+  source: "check" | "save";
+  ok: boolean;
+  diagnostics: ConfigDiagnostic[];
+}
+
 const isDirty = (d: Draft | undefined) => d !== undefined && d.text !== d.saved;
 
 /** Asks before the tab is closed or reloaded with unsaved changes. */
@@ -38,8 +48,9 @@ function useLeaveWarning(on: boolean) {
 
 /**
  * The config files of the daemon: a list on the left (add, rename, delete), the selected file in a YAML editor on the
- * right. Every change is written at once and followed by a reload of the config on the daemon, whose errors and
- * warnings show below the editor and as markers in the text.
+ * right. Every change is written at once and followed by a reload of the config on the daemon. While typing, the
+ * schema marks what does not fit and the daemon checks the unsaved changes after a pause; problems show below the
+ * editor and as markers in the text.
  */
 export function ConfigPage() {
   const [, navigate] = useLocation();
@@ -50,7 +61,9 @@ export function ConfigPage() {
   const file = useConfigFile(files.data ? selected : undefined);
   const change = useConfigChange();
   const [drafts, setDrafts] = useState<Drafts>(keptDrafts);
-  const [last, setLast] = useState<ConfigChange["reload"]>();
+  const schema = useConfigSchema().data;
+  const [saved, setSaved] = useState<ReloadResult>();
+  const [problems, setProblems] = useState<Problems>();
   const [jump, setJump] = useState<Jump & { file: string }>();
   const [naming, setNaming] = useState<{ from?: string } | null>(null);
 
@@ -70,8 +83,33 @@ export function ConfigPage() {
     });
   }, [file.data]);
 
+  // the daemon checks all unsaved changes together: an edit may need one in another file
+  const unsaved = useMemo(
+    () => JSON.stringify(Object.fromEntries(Object.entries(drafts).flatMap(([name, d]) => (isDirty(d) ? [[name, d.text]] : [])))),
+    [drafts],
+  );
+  const latestUnsaved = useRef(unsaved);
+  latestUnsaved.current = unsaved;
+  const listed = files.data !== undefined;
+  useEffect(() => {
+    if (!listed) return;
+    const ac = new AbortController();
+    const t = setTimeout(() => {
+      checkConfig(JSON.parse(unsaved) as Record<string, string>, ac.signal).then(
+        (r) => {
+          if (latestUnsaved.current === unsaved) setProblems({ source: "check", ...r });
+        },
+        () => {}, // what was shown stays; the save tells for sure
+      );
+    }, CHECK_DELAY_MS);
+    return () => {
+      clearTimeout(t);
+      ac.abort();
+    };
+  }, [unsaved, listed]);
+
   // the same array while nothing changes: the editor moves its markers along with edits until new ones come
-  const markers = useMemo(() => last?.diagnostics.filter((d) => d.file === selected) ?? [], [last, selected]);
+  const markers = useMemo(() => problems?.diagnostics.filter((d) => d.file === selected), [problems, selected]);
 
   const open = (name: string) => navigate(`/config?file=${encodeURIComponent(name)}`);
   const draft = selected === undefined ? undefined : drafts[selected];
@@ -79,7 +117,8 @@ export function ConfigPage() {
   const act = (action: ConfigAction, then?: (r: ConfigChange) => void) =>
     change.mutate(action, {
       onSuccess: (r) => {
-        setLast(r.reload);
+        setSaved(r.reload);
+        setProblems({ source: "save", ok: r.reload.ok, diagnostics: r.reload.diagnostics });
         then?.(r);
       },
     });
@@ -234,7 +273,8 @@ export function ConfigPage() {
                 docKey={`${selected}:${draft.key}`}
                 doc={draft.text}
                 label={`Content of ${selected}`}
-                diagnostics={markers}
+                {...(schema && { schema })}
+                {...(markers && { diagnostics: markers })}
                 {...(jump?.file === selected && { jump })}
                 onChange={(text) => setDrafts((all) => (all[selected] ? { ...all, [selected]: { ...all[selected], text } } : all))}
                 onSave={save}
@@ -242,38 +282,50 @@ export function ConfigPage() {
             </div>
           </>
         )}
-        {last && <ReloadOutcome reload={last} onPick={goTo} />}
+        {saved && <SaveOutcome reload={saved} />}
+        {problems && <ProblemList problems={problems} onPick={goTo} />}
       </section>
     </div>
   );
 }
 
-function ReloadOutcome({ reload, onPick }: { reload: ConfigChange["reload"]; onPick: (d: ConfigDiagnostic) => void }) {
+function SaveOutcome({ reload }: { reload: ReloadResult }) {
   const box = reload.ok
     ? "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"
     : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200";
   return (
-    <div role="status" className={`rounded border px-3 py-2 text-sm ${box}`}>
-      <p>{reload.ok ? "Config reloaded." : "The config has errors; the config loaded before stays in use."}</p>
-      {reload.diagnostics.length > 0 && (
-        <ul aria-label="Config problems" className="mt-1 space-y-0.5 font-mono text-xs">
-          {reload.diagnostics.map((d, i) => {
-            const where = d.file === undefined ? "" : `${d.file}${d.line === undefined ? "" : `:${d.line}:${d.col ?? 1}`}`;
-            const text = `${d.severity}: ${d.message}`;
-            return (
-              <li key={i}>
-                {where === "" ? (
-                  text
-                ) : (
-                  <button type="button" className="text-left hover:underline" onClick={() => onPick(d)}>
-                    {where}: {text}
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+    <p role="status" className={`rounded border px-3 py-2 text-sm ${box}`}>
+      {reload.ok ? "Config reloaded." : "The config has errors; the config loaded before stays in use."}
+    </p>
+  );
+}
+
+/** Problems of all files; those with a place open the file there. */
+function ProblemList({ problems, onPick }: { problems: Problems; onPick: (d: ConfigDiagnostic) => void }) {
+  if (problems.diagnostics.length === 0) {
+    return <p className="text-sm text-zinc-500">{problems.source === "check" ? "No problems found." : "No problems."}</p>;
+  }
+  return (
+    <div className="text-sm">
+      <p className="text-zinc-500">{problems.source === "check" ? "Problems, unsaved changes included:" : "Problems:"}</p>
+      <ul aria-label="Config problems" className="mt-1 space-y-0.5 font-mono text-xs">
+        {problems.diagnostics.map((d, i) => {
+          const where = d.file === undefined ? "" : `${d.file}${d.line === undefined ? "" : `:${d.line}:${d.col ?? 1}`}`;
+          const color = d.severity === "error" ? "text-red-700 dark:text-red-400" : "text-amber-700 dark:text-amber-400";
+          const text = `${d.severity}: ${d.message}`;
+          return (
+            <li key={i} className={color}>
+              {where === "" ? (
+                text
+              ) : (
+                <button type="button" className="text-left hover:underline" onClick={() => onPick(d)}>
+                  {where}: {text}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

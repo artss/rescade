@@ -12,12 +12,12 @@ function isAction(key: string): key is Action {
 
 const stringList = z.array(z.string().min(1));
 
-const BackupBody = z.strictObject({ set: ref, repo: ref, tags: stringList.optional() });
-const RetainBody = z.strictObject({ repo: ref });
-const PruneBody = z.strictObject({ repo: ref, "max-unused": z.string().min(1).optional() });
-const CheckBody = z.strictObject({ repo: ref, "read-data-subset": z.string().min(1).optional() });
-const CopyBody = z.strictObject({ from: ref, to: ref });
-const RunBody = z.strictObject({
+export const BackupBody = z.strictObject({ set: ref, repo: ref, tags: stringList.optional() });
+export const RetainBody = z.strictObject({ repo: ref });
+export const PruneBody = z.strictObject({ repo: ref, "max-unused": z.string().min(1).optional() });
+export const CheckBody = z.strictObject({ repo: ref, "read-data-subset": z.string().min(1).optional() });
+export const CopyBody = z.strictObject({ from: ref, to: ref });
+export const RunBody = z.strictObject({
   // checked by hand in checkCommand() for clearer messages
   command: z.unknown(),
   shell: z.boolean().optional(),

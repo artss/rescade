@@ -28,6 +28,8 @@ export interface LoadOptions {
   env?: Record<string, string | undefined>;
   /** What to do about unset variables: fail (default) or warn (for validate-only runs). */
   missingEnv?: "error" | "warn";
+  /** Contents to read instead of what is on disk, by absolute path of a file found in `path` (unsaved edits). */
+  overrides?: Record<string, string>;
 }
 
 export interface Origin {
@@ -57,7 +59,7 @@ export interface LoadResult {
 
 const SECTIONS: readonly Section[] = ["repos", "sets", "cascades", "notifications"];
 const SINGULAR: Record<Section, string> = { repos: "repo", sets: "set", cascades: "cascade", notifications: "notification" };
-const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+export const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 interface Entry {
   section: Section;
@@ -96,7 +98,7 @@ export async function loadConfig(options: LoadOptions): Promise<LoadResult> {
   const entries = new Map<string, Entry>();
 
   for (const file of files) {
-    const text = await readFile(file, "utf8");
+    const text = options.overrides?.[file] ?? (await readFile(file, "utf8"));
     const lc = new LineCounter();
     const doc = parseDocument(text, { lineCounter: lc, uniqueKeys: true, prettyErrors: false, merge: true });
     const src: Source = { file, doc, lc };

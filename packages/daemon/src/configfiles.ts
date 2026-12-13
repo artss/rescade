@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, chown, lstat, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { loadConfig, type Diagnostic } from "@rescade/core";
 
 /** A file of the config as `GET /api/config/files` lists it. */
 export interface ConfigFileInfo {
@@ -104,6 +105,17 @@ export class ConfigFiles {
     });
   }
 
+  /**
+   * Loads the config with unsaved contents in place of some files, as a reload would, without taking it up.
+   * Every name must be a file of the config.
+   */
+  async check(drafts: Record<string, string>): Promise<{ ok: boolean; diagnostics: ConfigDiagnostic[] }> {
+    const overrides: Record<string, string> = {};
+    for (const [name, content] of Object.entries(drafts)) overrides[await this.existing(name)] = content;
+    const loaded = await loadConfig({ path: this.target, overrides });
+    return { ok: loaded.ok, diagnostics: loaded.diagnostics.map((d) => configDiagnostic(this.target, d)) };
+  }
+
   private serial<T>(f: () => Promise<T>): Promise<T> {
     const next = this.queue.then(f);
     this.queue = next.catch(() => {});
@@ -199,4 +211,17 @@ export interface ConfigDiagnostic {
 export function nameInConfig(target: string, file: string): string | undefined {
   const resolved = path.resolve(target);
   return file === resolved || path.dirname(file) === resolved ? path.basename(file) : undefined;
+}
+
+/** A diagnostic of the loader with its file named as in the config. */
+export function configDiagnostic(target: string, d: Diagnostic): ConfigDiagnostic {
+  const file = d.file === undefined ? undefined : nameInConfig(target, d.file);
+  // a file outside the config (cannot happen today) keeps its path in the message
+  const message = d.file !== undefined && file === undefined ? `${d.file}: ${d.message}` : d.message;
+  return {
+    severity: d.severity,
+    message,
+    ...(file === undefined ? {} : { file }),
+    ...(d.line === undefined ? {} : { line: d.line, col: d.col ?? 1 }),
+  };
 }

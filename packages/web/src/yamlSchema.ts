@@ -1,0 +1,338 @@
+import { isMap, isScalar, isSeq, parseDocument, type Node } from "yaml";
+
+/** The part of JSON Schema the config's schema uses (`GET /api/config/schema`). */
+export interface JsonSchema {
+  type?: string | string[];
+  description?: string;
+  properties?: Record<string, JsonSchema>;
+  additionalProperties?: boolean | JsonSchema;
+  propertyNames?: JsonSchema;
+  required?: string[];
+  enum?: unknown[];
+  pattern?: string;
+  minLength?: number;
+  minItems?: number;
+  minimum?: number;
+  items?: JsonSchema;
+  anyOf?: JsonSchema[];
+  oneOf?: JsonSchema[];
+}
+
+/** A problem found by the schema, as offsets in the text. */
+export interface SchemaProblem {
+  from: number;
+  to: number;
+  message: string;
+}
+
+type Range = [number, number];
+
+const NAMES: Record<string, string> = { object: "a mapping", array: "a list", string: "a string", integer: "an integer", number: "a number", boolean: "true or false", null: "nothing" };
+
+const alternativesOf = (s: JsonSchema): JsonSchema[] | undefined => s.anyOf ?? s.oneOf;
+const typesOf = (s: JsonSchema): string[] => (s.type === undefined ? [] : Array.isArray(s.type) ? s.type : [s.type]);
+
+function typeOf(node: Node | null): string | undefined {
+  if (node === null) return "null";
+  if (isMap(node)) return "object";
+  if (isSeq(node)) return "array";
+  if (isScalar(node)) {
+    const v = node.value;
+    if (v === null) return "null";
+    if (typeof v === "number") return Number.isInteger(v) ? "integer" : "number";
+    if (typeof v === "boolean") return "boolean";
+    if (typeof v === "string") return "string";
+  }
+  return undefined; // an alias or something else: not checked
+}
+
+const typeMatches = (actual: string, schema: JsonSchema): boolean => {
+  const types = typesOf(schema);
+  return types.length === 0 || types.includes(actual) || (actual === "integer" && types.includes("number"));
+};
+
+/** A value with ${VAR} is known only after the daemon expands it. */
+const hasVar = (node: Node | null): boolean => isScalar(node) && typeof node.value === "string" && node.value.includes("${");
+
+function patternHint(pattern: string, value: string): string {
+  if (pattern.includes("(ms|s|m|h|d)")) return `expected a duration such as "30s", "10m" or "2h", got "${value}"`;
+  if (pattern.includes("[ymdh]")) return `expected a restic duration such as "2y6m" or "30d", got "${value}"`;
+  return `"${value}" does not match ${pattern}`;
+}
+
+class Checker {
+  readonly problems: SchemaProblem[] = [];
+
+  constructor(private readonly text: string) {}
+
+  /** The first line of a range: a mapping is pointed at by its start, not as a whole block. */
+  private firstLine(range: Range): Range {
+    const nl = this.text.indexOf("\n", range[0]);
+    return [range[0], nl === -1 ? range[1] : Math.min(range[1], nl)];
+  }
+
+  /** `at` is where to point when the node itself has no place (an empty value): its key. */
+  check(node: Node | null, schema: JsonSchema, at: Range): void {
+    const where: Range = node?.range ? [node.range[0], Math.max(node.range[1], node.range[0] + 1)] : at;
+    const alternatives = alternativesOf(schema);
+    if (alternatives) return this.oneOf(node, alternatives, where, at);
+    const actual = typeOf(node);
+    if (actual === undefined) return;
+    if (!typeMatches(actual, schema)) {
+      if (hasVar(node)) return;
+      return this.add(where, `expected ${typesOf(schema).map((t) => NAMES[t] ?? t).join(" or ")}`);
+    }
+    if (isMap(node)) return this.object(node, schema, at);
+    if (isSeq(node)) {
+      if (schema.minItems !== undefined && node.items.length < schema.minItems) this.add(where, "must not be empty");
+      if (schema.items) {
+        for (const item of node.items as Node[]) this.check(item, schema.items, item?.range ? this.firstLine([item.range[0], item.range[1]]) : where);
+      }
+      return;
+    }
+    if (!isScalar(node) || hasVar(node)) return;
+    const v = node.value;
+    if (schema.enum && !schema.enum.includes(v)) return this.add(where, `expected one of: ${schema.enum.join(", ")}`);
+    if (typeof v === "string") {
+      if (schema.minLength !== undefined && v.length < schema.minLength) return this.add(where, "must not be empty");
+      if (schema.pattern !== undefined && !new RegExp(schema.pattern, "u").test(v)) return this.add(where, patternHint(schema.pattern, v));
+    }
+    if (typeof v === "number" && schema.minimum !== undefined && v < schema.minimum) this.add(where, `must be at least ${schema.minimum}`);
+  }
+
+  /** `where` is the mapping's key, or its first line. */
+  private object(node: Node & { items: unknown[] }, schema: JsonSchema, where: Range): void {
+    const seen = new Set<string>();
+    for (const pair of (node as unknown as { items: Array<{ key: Node | null; value: Node | null }> }).items) {
+      const keyNode = pair.key;
+      if (!isScalar(keyNode)) continue;
+      const key = String(keyNode.value);
+      seen.add(key);
+      const keyAt: Range = keyNode.range ? [keyNode.range[0], keyNode.range[1]] : where;
+      const property = schema.properties?.[key];
+      if (property) {
+        this.check(pair.value, property, keyAt);
+      } else if (typeof schema.additionalProperties === "object") {
+        const pattern = schema.propertyNames?.pattern;
+        if (pattern !== undefined && !new RegExp(pattern, "u").test(key)) {
+          this.add(keyAt, `invalid name "${key}": use letters, digits, ".", "_" and "-"`);
+        }
+        this.check(pair.value, schema.additionalProperties, keyAt);
+      } else if (schema.additionalProperties === false) {
+        const known = Object.keys(schema.properties ?? {});
+        this.add(keyAt, `unknown key "${key}"${known.length > 0 ? ` (expected: ${known.join(", ")})` : ""}`);
+      }
+    }
+    for (const r of schema.required ?? []) if (!seen.has(r)) this.add(where, `missing required field "${r}"`);
+  }
+
+  /** The alternative that fits best: no problems, or the fewest. A tie between mappings names what was expected. */
+  private oneOf(node: Node | null, alternatives: JsonSchema[], where: Range, at: Range): void {
+    const actual = typeOf(node);
+    if (actual === undefined) return;
+    const fitting = alternatives.filter((a) => typeMatches(actual, a));
+    if (fitting.length === 0) {
+      if (hasVar(node)) return;
+      const names = [...new Set(alternatives.flatMap((a) => typesOf(a).map((t) => NAMES[t] ?? t)))];
+      return this.add(where, `expected ${names.join(" or ")}`);
+    }
+    const tries = fitting.map((a) => {
+      const c = new Checker(this.text);
+      c.check(node, a, at);
+      return c.problems;
+    });
+    const fewest = Math.min(...tries.map((t) => t.length));
+    const best = tries.flatMap((t, i) => (t.length === fewest ? [i] : []));
+    if (fewest === 0) return;
+    if (best.length > 1 && actual === "object") {
+      // e.g. a step without a known action: say which keys would do
+      const keys = best.flatMap((i) => fitting[i]!.required ?? []);
+      const known = new Set(best.flatMap((i) => Object.keys(fitting[i]!.properties ?? {})));
+      for (const pair of (node as unknown as { items: Array<{ key: Node | null }> }).items) {
+        const k = pair.key;
+        if (isScalar(k) && !known.has(String(k.value)) && k.range) this.add([k.range[0], k.range[1]], `unknown key "${String(k.value)}"`);
+      }
+      return this.add(at, `expected one of: ${[...new Set(keys)].join(", ")}`);
+    }
+    this.problems.push(...tries[best[0]!]!);
+  }
+
+  private add([from, to]: Range, message: string): void {
+    this.problems.push({ from, to, message });
+  }
+}
+
+/** Problems of one config file against the schema; YAML syntax errors too. */
+export function validate(text: string, schema: JsonSchema): SchemaProblem[] {
+  const doc = parseDocument(text, { uniqueKeys: false, keepSourceTokens: false });
+  if (doc.errors.length > 0) {
+    return doc.errors.map((e) => ({ from: e.pos[0], to: Math.max(e.pos[1], e.pos[0] + 1), message: e.message.split("\n")[0]! }));
+  }
+  if (doc.contents === null) return [];
+  const c = new Checker(text);
+  const top = doc.contents as Node;
+  c.check(top, schema, top.range ? [top.range[0], Math.min(top.range[1], top.range[0] + 1)] : [0, 1]);
+  return c.problems;
+}
+
+/* ---------- where the cursor is ---------- */
+
+/** "[]" stands for an item of a list. */
+export type SchemaPath = string[];
+
+const KEY = /^([\w.-]+|"[^"]*"|'[^']*')\s*:(?:\s|$)/;
+const unquote = (k: string) => k.replace(/^["']|["']$/g, "");
+
+/** The mappings and lists that lead to a block-style line whose key or item starts at column `col`. */
+function blockPath(lines: string[], col: number): SchemaPath {
+  const path: SchemaPath = [];
+  let c = col;
+  for (let i = lines.length - 1; i >= 0 && c > 0; i--) {
+    const line = lines[i]!;
+    if (/^\s*(#.*)?$/.test(line)) continue;
+    const m = /^(\s*)((?:-\s+)*)(.*)$/.exec(line)!;
+    const indent = m[1]!.length;
+    const content = indent + m[2]!.length;
+    const key = KEY.exec(m[3]!)?.[1];
+    if (m[2]) {
+      if (content < c && key !== undefined) {
+        path.unshift("[]", unquote(key));
+        c = indent;
+      } else if (indent < c) {
+        path.unshift("[]");
+        c = indent;
+      }
+    } else if (indent < c && key !== undefined) {
+      path.unshift(unquote(key));
+      c = indent;
+    }
+  }
+  return path;
+}
+
+export interface Context {
+  /** The mapping the cursor is in. */
+  path: SchemaPath;
+  /** A key being typed, or the key whose value is being typed. */
+  key: string;
+  kind: "key" | "value";
+  /** Where the typed word starts. */
+  from: number;
+}
+
+/** What is being typed at `pos`: a key of some mapping, or a value of a key; undefined in other places. */
+export function contextAt(text: string, pos: number): Context | undefined {
+  const lineStart = text.lastIndexOf("\n", pos - 1) + 1;
+  const before = text.slice(lineStart, pos);
+  const lines = text.slice(0, lineStart).split("\n");
+  const m = /^(\s*)((?:-\s+)*)(.*)$/.exec(before)!;
+  const indent = m[1]!.length;
+  let path = m[2] ? [...blockPath(lines, indent), "[]"] : blockPath(lines, indent);
+  let rest = m[3]!;
+
+  // inside a flow mapping on this line: `backup: { set: home, re`
+  const stack: string[] = [];
+  let segment = 0;
+  let quote: string | undefined;
+  for (let i = 0; i < rest.length; i++) {
+    const ch = rest[i]!;
+    if (quote) {
+      if (ch === quote) quote = undefined;
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "{" || ch === "[") {
+      const k = /([\w.-]+|"[^"]*"|'[^']*')\s*:\s*$/.exec(rest.slice(segment, i))?.[1];
+      stack.push(ch === "[" ? (k === undefined ? "[]" : `${unquote(k)}\u0000[]`) : (k === undefined ? "" : unquote(k)));
+      segment = i + 1;
+    } else if (ch === "}" || ch === "]") {
+      stack.pop();
+      segment = i + 1;
+    } else if (ch === ",") segment = i + 1;
+  }
+  if (quote) return undefined;
+  if (stack.length > 0) {
+    for (const s of stack) path = [...path, ...s.split("\u0000").filter((p) => p !== "")];
+    rest = rest.slice(segment);
+    if (stack.at(-1)!.endsWith("[]")) return undefined; // a list item: no keys there
+  }
+
+  const word = /^\s*([\w.-]*)$/.exec(rest);
+  if (word) return { path, key: word[1]!, kind: "key", from: pos - word[1]!.length };
+  const value = /^\s*([\w.-]+|"[^"]*"|'[^']*')\s*:\s*([\w.-]*)$/.exec(rest);
+  if (value) return { path, key: unquote(value[1]!), kind: "value", from: pos - value[2]!.length };
+  return undefined;
+}
+
+/** The schemas a path leads to, alternatives spread out. */
+export function schemasAt(schema: JsonSchema, path: SchemaPath): JsonSchema[] {
+  const spread = (s: JsonSchema): JsonSchema[] => {
+    const alternatives = alternativesOf(s);
+    return alternatives ? alternatives.flatMap(spread) : typesOf(s).includes("null") && typesOf(s).length === 1 ? [] : [s];
+  };
+  let nodes = spread(schema);
+  for (const segment of path) {
+    nodes = nodes.flatMap((n) => {
+      if (segment === "[]") return n.items ? spread(n.items) : [];
+      const p = n.properties?.[segment] ?? (typeof n.additionalProperties === "object" ? n.additionalProperties : undefined);
+      return p ? spread(p) : [];
+    });
+  }
+  return nodes;
+}
+
+export interface Suggestion {
+  label: string;
+  /** What goes into the text. */
+  apply: string;
+  type: "property" | "enum" | "keyword";
+  info?: string;
+}
+
+/** Keys a mapping can have, or values a key can take, at `pos`. */
+export function suggest(text: string, pos: number, schema: JsonSchema): { from: number; options: Suggestion[] } | undefined {
+  const ctx = contextAt(text, pos);
+  if (!ctx) return undefined;
+  const options: Suggestion[] = [];
+  const seen = new Set<string>();
+  if (ctx.kind === "key") {
+    for (const s of schemasAt(schema, ctx.path)) {
+      for (const [key, p] of Object.entries(s.properties ?? {})) {
+        if (seen.has(key)) continue;
+        seen.add(key);
+        options.push({ label: key, apply: `${key}: `, type: "property", ...(descriptionOf(p) && { info: descriptionOf(p) }) });
+      }
+    }
+  } else {
+    for (const s of schemasAt(schema, [...ctx.path, ctx.key])) {
+      const values = s.enum ?? (typesOf(s).includes("boolean") ? [true, false] : []);
+      for (const v of values) {
+        const label = String(v);
+        if (seen.has(label)) continue;
+        seen.add(label);
+        options.push({ label, apply: label, type: s.enum ? "enum" : "keyword" });
+      }
+    }
+  }
+  return options.length > 0 ? { from: ctx.from, options } : undefined;
+}
+
+function descriptionOf(s: JsonSchema): string | undefined {
+  return s.description ?? alternativesOf(s)?.find((a) => a.description)?.description;
+}
+
+/** The key under `pos` and its description, for a tooltip. */
+export function describeAt(text: string, pos: number, schema: JsonSchema): { from: number; to: number; key: string; text: string } | undefined {
+  const lineStart = text.lastIndexOf("\n", pos - 1) + 1;
+  const lineEnd = text.indexOf("\n", pos) === -1 ? text.length : text.indexOf("\n", pos);
+  const line = text.slice(lineStart, lineEnd);
+  const keyRe = /([\w.-]+)\s*:(?=\s|$)/g;
+  for (let m = keyRe.exec(line); m; m = keyRe.exec(line)) {
+    const from = lineStart + m.index;
+    const to = from + m[1]!.length;
+    if (pos < from || pos > to) continue;
+    const ctx = contextAt(text, to);
+    if (!ctx || ctx.kind !== "key") return undefined;
+    const description = schemasAt(schema, [...ctx.path, ctx.key]).map(descriptionOf).find((d) => d !== undefined);
+    return description === undefined ? undefined : { from, to, key: m[1]!, text: description };
+  }
+  return undefined;
+}

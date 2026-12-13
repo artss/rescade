@@ -5,6 +5,7 @@ import swagger from "@fastify/swagger";
 import swaggerUi from "@fastify/swagger-ui";
 import Fastify, { LogController, type FastifyBaseLogger, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import {
+  configJsonSchema,
   listDir,
   listSnapshots,
   MAX_DIR_ENTRIES,
@@ -723,6 +724,44 @@ function registerConfigRoutes(app: FastifyInstance, deps: ServerDeps): void {
       throw e;
     }
   }
+
+  app.get(
+    `${API_PREFIX}/config/schema`,
+    {
+      schema: {
+        summary: "The config file format as JSON Schema, for editors",
+        description:
+          "Completion, descriptions and the shape of one file. References between entries, duplicates across files, " +
+          "${VAR}, backends and cron expressions are checked only by the daemon (`POST /api/config/check`).",
+        response: responses(200, "JSON Schema (draft 2020-12)", { type: "object", additionalProperties: true }),
+      },
+    },
+    async () => configJsonSchema(),
+  );
+
+  app.post<{ Body: { files: Record<string, string> } }>(
+    `${API_PREFIX}/config/check`,
+    {
+      schema: {
+        summary: "Check the config with unsaved contents of some of its files",
+        description: "Loads the config as a reload would, with the given contents in place of those files, and takes nothing up.",
+        body: {
+          type: "object",
+          properties: {
+            files: {
+              type: "object",
+              additionalProperties: { type: "string" },
+              description: "Contents by file name; the other files are read from disk",
+            },
+          },
+          required: ["files"],
+          additionalProperties: false,
+        },
+        response: responses(200, "The outcome", ref("ConfigCheck"), 400, [404, "No such file"], ...configErrors),
+      },
+    },
+    async (request, reply) => withFiles(reply, false, (files) => files.check(request.body.files)),
+  );
 
   app.get(
     base,

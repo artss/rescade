@@ -1,0 +1,122 @@
+import { z } from "zod";
+import { NAME_RE } from "./load.js";
+import { CascadeSchema, NotificationSchema, RepoSchema, SetSchema } from "./schema.js";
+import { ACTIONS, BackupBody, CheckBody, CopyBody, PruneBody, RetainBody, RunBody } from "./steps.js";
+
+/** A JSON Schema (draft 2020-12) as a plain object. */
+export type JsonSchema = Record<string, unknown>;
+
+const BODIES = { backup: BackupBody, retain: RetainBody, prune: PruneBody, check: CheckBody, copy: CopyBody, run: RunBody };
+
+/**
+ * Descriptions for editors, by path: `*` is any name of a mapping, `[]` any item of a list. Alternatives (`anyOf`)
+ * are looked into, so a step's action and a schedule's list form get theirs.
+ */
+const DESCRIPTIONS: Record<string, string> = {
+  repos: "restic repositories by name",
+  "repos.*": "A restic repository",
+  "repos.*.group": "Heading the repo is shown under in the web UI",
+  "repos.*.path": 'Where the repository is, as restic takes it: "/mnt/backup", "sftp:host:/dir", "s3:...", "rest:..."',
+  "repos.*.password": "The repository password; give it as ${VAR} from the daemon's environment",
+  "repos.*.from": "Repo this one is made from: init copies its chunker parameters, so copy between them deduplicates",
+  "repos.*.retention": "What retain keeps (restic forget --keep-*); at least one field",
+  "repos.*.retention.last": "Keep the last N snapshots",
+  "repos.*.retention.hourly": "Keep the last N hourly snapshots",
+  "repos.*.retention.daily": "Keep the last N daily snapshots",
+  "repos.*.retention.weekly": "Keep the last N weekly snapshots",
+  "repos.*.retention.monthly": "Keep the last N monthly snapshots",
+  "repos.*.retention.yearly": "Keep the last N yearly snapshots",
+  "repos.*.retention.within": 'Keep all snapshots within this time of the latest, e.g. "2y6m", "30d"',
+  "repos.*.env": "Environment for restic on this repo: backend keys and tokens, values as ${VAR}",
+  "repos.*.options": "Backend options, passed as -o key=value",
+  sets: "What to back up, by name",
+  "sets.*": "A backup set",
+  "sets.*.include": "Paths to back up",
+  "sets.*.exclude": "Patterns to leave out (restic --exclude); quote globs such as \"**/.cache\"",
+  "sets.*.tags": "Tags of the snapshots",
+  "sets.*.one-file-system": "Do not cross file system boundaries",
+  "sets.*.exclude-caches": "Leave out directories with a CACHEDIR.TAG",
+  cascades: "Steps run in order, on a schedule or by hand",
+  "cascades.*": "A cascade",
+  "cascades.*.group": "Heading the cascade is shown under in the web UI",
+  "cascades.*.description": "Shown on the cascade's card",
+  "cascades.*.schedule": 'A cron expression such as "0 3 * * *", or a list of them; none = only by hand',
+  "cascades.*.timezone": 'Time zone of the schedule, e.g. "Europe/Berlin"; default: the daemon\'s',
+  "cascades.*.on-busy": "When a step's repo is busy: skip the run (default) or wait for the repo",
+  "cascades.*.wait-timeout": 'With on-busy: wait, how long each step waits, e.g. "30m"; none = no limit',
+  "cascades.*.steps": "The steps; the first that fails stops the cascade",
+  "cascades.*.steps.[]": "A step: one action and an optional name",
+  "cascades.*.steps.[].name": "Name of the step in runs and logs",
+  "cascades.*.steps.[].backup": "restic backup of a set into a repo",
+  "cascades.*.steps.[].backup.set": "The set to back up",
+  "cascades.*.steps.[].backup.repo": "The repo to back up into",
+  "cascades.*.steps.[].backup.tags": "Tags added to the set's own",
+  "cascades.*.steps.[].retain": "restic forget by the repo's retention, without pruning",
+  "cascades.*.steps.[].retain.repo": "The repo to forget snapshots in",
+  "cascades.*.steps.[].prune": "restic prune: remove data no snapshot uses",
+  "cascades.*.steps.[].prune.repo": "The repo to prune",
+  "cascades.*.steps.[].prune.max-unused": 'restic --max-unused, e.g. "5%"',
+  "cascades.*.steps.[].check": "restic check",
+  "cascades.*.steps.[].check.repo": "The repo to check",
+  "cascades.*.steps.[].check.read-data-subset": 'Also read this part of the data, e.g. "1/10" or "5%"',
+  "cascades.*.steps.[].copy": "restic copy of snapshots from one repo to another",
+  "cascades.*.steps.[].copy.from": "The repo to copy from",
+  "cascades.*.steps.[].copy.to": "The repo to copy to",
+  "cascades.*.steps.[].run": "Run a program",
+  "cascades.*.steps.[].run.command": "The program and its arguments as a list; a single string with shell: true",
+  "cascades.*.steps.[].run.shell": "Run command through /bin/sh -c",
+  "cascades.*.steps.[].run.env": "The program's environment; nothing of the daemon's is passed on",
+  "cascades.*.steps.[].run.cwd": "Working directory",
+  "cascades.*.steps.[].run.timeout": 'Stop the program after this long, e.g. "30m" (default 1h)',
+  "cascades.*.steps.[].run.lock": "Repos the step holds while it runs, as restic steps do",
+  notifications: "Messages about runs and repos through shoutrrr, by name",
+  "notifications.*": "A notification",
+  "notifications.*.url": 'shoutrrr URL, e.g. "telegram://TOKEN@telegram?chats=CHAT"; give secrets as ${VAR}',
+  "notifications.*.events": "What to tell about; default: failed, interrupted, warning, recovered, reload-failed, repo-problem",
+  "notifications.*.cascades": "Only these cascades (and repos they touch); default: all",
+};
+
+/** Schemas the path segment leads to; alternatives are looked into. */
+function children(schema: JsonSchema, segment: string): JsonSchema[] {
+  const alternatives = (schema.anyOf ?? schema.oneOf) as JsonSchema[] | undefined;
+  if (alternatives) return alternatives.flatMap((s) => children(s, segment));
+  if (segment === "[]") return schema.items ? [schema.items as JsonSchema] : [];
+  if (segment === "*") return typeof schema.additionalProperties === "object" ? [schema.additionalProperties as JsonSchema] : [];
+  const p = (schema.properties as Record<string, JsonSchema> | undefined)?.[segment];
+  return p ? [p] : [];
+}
+
+function describe(root: JsonSchema, path: string, text: string): void {
+  let nodes = [root];
+  for (const segment of path.split(".")) nodes = nodes.flatMap((n) => children(n, segment));
+  if (nodes.length === 0) throw new Error(`no schema at ${path}`);
+  for (const n of nodes) n.description = text;
+}
+
+let cached: JsonSchema | undefined;
+
+/**
+ * The config file format as JSON Schema, for editors: completion, descriptions and checks of a single file's shape.
+ * It is not the whole check: references between entries, duplicates across files, ${VAR}, backends and cron
+ * expressions are checked only by the loader.
+ */
+export function configJsonSchema(): JsonSchema {
+  if (cached) return cached;
+  const step = z.union(
+    ACTIONS.map((action) => {
+      const body = action === "run" ? RunBody.extend({ command: z.union([z.array(z.string()).min(1), z.string().min(1)]) }) : BODIES[action];
+      return z.strictObject({ name: z.string().optional(), [action]: body });
+    }),
+  );
+  const section = <T extends z.ZodType>(entry: T) => z.record(z.string().regex(NAME_RE), entry).nullable().optional();
+  const file = z.strictObject({
+    repos: section(RepoSchema),
+    sets: section(SetSchema),
+    cascades: section(CascadeSchema.extend({ steps: z.array(step).min(1) })),
+    notifications: section(NotificationSchema),
+  });
+  const schema = z.toJSONSchema(file, { io: "input", unrepresentable: "any" }) as JsonSchema;
+  for (const [path, text] of Object.entries(DESCRIPTIONS)) describe(schema, path, text);
+  cached = schema;
+  return schema;
+}

@@ -2,9 +2,11 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClie
 import { request, send } from "./api.js";
 import { mergeLog, type LogData } from "./log.js";
 import { RUNS_PAGE } from "./paging.js";
+import type { JsonSchema } from "./yamlSchema.js";
 import type {
   CascadeView,
   ConfigChange,
+  ConfigCheck,
   ConfigFile,
   ConfigFileList,
   DaemonStatus,
@@ -32,6 +34,7 @@ export const keys = {
   snapshotDir: (repo: string, id: string, path: string) => ["snapshot-dir", repo, id, path] as const,
   configFiles: ["config-files"] as const,
   configFile: (name: string) => ["config-file", name] as const,
+  configSchema: ["config-schema"] as const,
 };
 
 export const isActive = (status: RunRecord["status"]) => status === "running" || status === "queued";
@@ -174,6 +177,14 @@ export const canRerunLast = (run: RunRecord | null) =>
 export const useCancelRun = () =>
   useMutation({ mutationFn: (id: number) => request<{ cancelling: boolean }>("POST", `/runs/${id}/cancel`) });
 
+/** The file format for the editor; it changes only with the daemon. */
+export const useConfigSchema = () =>
+  useQuery({ queryKey: keys.configSchema, queryFn: () => request<JsonSchema>("GET", "/config/schema"), staleTime: Infinity });
+
+/** Checks the config with unsaved contents of some files, as a reload would, without writing anything. */
+export const checkConfig = (files: Record<string, string>, signal?: AbortSignal) =>
+  request<ConfigCheck>("POST", "/config/check", signal, { files });
+
 const configPath = (name: string) => `/config/files/${encodeURIComponent(name)}`;
 
 export const useConfigFiles = () =>
@@ -211,6 +222,6 @@ export function useConfigChange() {
           return request("DELETE", configPath(a.name));
       }
     },
-    onSettled: () => qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "config-file" }),
+    onSettled: () => qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "config-file" && q.queryKey[0] !== "config-schema" }),
   });
 }
