@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_RUN_TIMEOUT_MS, loadConfig, type Config, type LogRecord, type RunRecord, type StepRecord } from "@rescade/core";
+import { ConfigFiles, versionOf } from "../src/configfiles.js";
 import { RepoStates } from "../src/repos.js";
 import { FAKE_RESTIC, FakeState } from "../../core/test/helpers/fake.js";
 import { buildServer, DOCS_PATH, HEALTH_PATH, OPENAPI_PATH, type DaemonStatus, type ServerDeps } from "../src/server.js";
@@ -64,7 +65,12 @@ const log: LogRecord = { id: 3, step: 0, ts: 1500, stream: "stderr", line: "Fata
 const status: DaemonStatus = {
   version: "1.2.3",
   startedAt: 500,
-  config: { path: "/etc/rescade/config", loadedAt: 600, lastReload: { at: 700, ok: false, errors: ["a.yaml:1:1: error: x"] } },
+  config: {
+    path: "/etc/rescade/config",
+    loadedAt: 600,
+    lastReload: { at: 700, ok: false, errors: ["a.yaml:1:1: error: x"] },
+    editable: true,
+  },
   restoreDir: "/restore",
 };
 
@@ -140,7 +146,15 @@ notifications:
   deps = {
     config: () => config,
     status: () => status,
-    reload: async () => ({ at: 800, ok: false, errors: ["a.yaml:2:3: error: y"] }),
+    reload: async () => ({
+      at: 800,
+      ok: false,
+      errors: ["a.yaml:2:3: error: y"],
+      diagnostics: [
+        { severity: "error", message: "y", file: "a.yaml", line: 2, col: 3 },
+        { severity: "error", message: "no .yaml or .yml files found" },
+      ],
+    }),
     runner: {
       running: () => [run],
       trigger: () => run,
@@ -168,7 +182,9 @@ notifications:
     allowedHosts: new Set([HOST]),
     corsOrigins: new Set<string>(),
     logger: pino({ level: "silent" }),
+    configFiles: new ConfigFiles(path.join(dir, "config")),
   } as unknown as ServerDeps;
+  await mkdir(path.join(dir, "config"));
 
   app = await buildServer(deps);
   app.addHook("preSerialization", async (_request, _reply, payload) => {
@@ -184,7 +200,7 @@ afterAll(async () => {
   await fake.remove();
 });
 
-async function call(method: "GET" | "POST", url: string, headers: Record<string, string> = {}, payload?: object) {
+async function call(method: "GET" | "POST" | "PUT" | "DELETE", url: string, headers: Record<string, string> = {}, payload?: object) {
   serialized = undefined;
   const res = await app.inject({
     method,
@@ -408,7 +424,7 @@ describe("reload", () => {
     let reloads = 0;
     const stopping = await buildServer({
       ...deps,
-      reload: async () => ({ at: ++reloads, ok: true, errors: [] }),
+      reload: async () => ({ at: ++reloads, ok: true, errors: [], diagnostics: [] }),
       runner: { ...deps.runner, isStopping: true } as unknown as ServerDeps["runner"],
     });
     try {
@@ -417,6 +433,135 @@ describe("reload", () => {
       expect(reloads).toBe(0);
     } finally {
       await stopping.close();
+    }
+  });
+});
+
+describe("config files", () => {
+  const configDir = () => path.join(dir, "config");
+  /** The answer, checked to have lost no field to the response schema. */
+  async function checked(method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object) {
+    const res = await call(method, url, {}, payload);
+    if (res.status < 300) expect(res.body).toEqual(JSON.parse(JSON.stringify(serialized)));
+    return res;
+  }
+  const reload = {
+    at: 800,
+    ok: false,
+    errors: ["a.yaml:2:3: error: y"],
+    diagnostics: [
+      { severity: "error", message: "y", file: "a.yaml", line: 2, col: 3 },
+      { severity: "error", message: "no .yaml or .yml files found" },
+    ],
+  };
+
+  it("creates, reads, lists, writes, renames and deletes files, reloading after every change", async () => {
+    const created = await checked("PUT", "/api/config/files/a.yaml", { content: "repos: {}\n" });
+    expect(created).toEqual({ status: 200, body: { file: { name: "a.yaml", version: versionOf("repos: {}\n") }, reload } });
+    expect((await stat(path.join(configDir(), "a.yaml"))).mode & 0o777).toBe(0o600);
+    expect(await checked("PUT", "/api/config/files/a.yaml", { content: "" })).toEqual({
+      status: 409,
+      body: { error: '"a.yaml" already exists' },
+    });
+    await writeFile(path.join(configDir(), "notes.txt"), "not config");
+    await writeFile(path.join(configDir(), ".hidden.yaml"), "");
+
+    const list = await checked("GET", "/api/config/files");
+    expect(list.body).toEqual({ directory: true, files: [{ name: "a.yaml", size: 10, modifiedAt: expect.any(Number) }] });
+    const file = await checked("GET", "/api/config/files/a.yaml");
+    expect(file.body).toEqual({ name: "a.yaml", content: "repos: {}\n", version: versionOf("repos: {}\n") });
+
+    await chmod(path.join(configDir(), "a.yaml"), 0o640);
+    const written = await checked("PUT", "/api/config/files/a.yaml", { content: "sets: {}\n", version: file.body.version });
+    expect(written.body.file).toEqual({ name: "a.yaml", version: versionOf("sets: {}\n") });
+    expect(await readFile(path.join(configDir(), "a.yaml"), "utf8")).toBe("sets: {}\n");
+    // the mode stays, no temporary file is left
+    expect((await stat(path.join(configDir(), "a.yaml"))).mode & 0o777).toBe(0o640);
+    expect((await readdir(configDir())).sort()).toEqual([".hidden.yaml", "a.yaml", "notes.txt"]);
+
+    const renamed = await checked("POST", "/api/config/files/a.yaml/rename", { to: "b.yml" });
+    expect(renamed.body).toEqual({ file: { name: "b.yml", version: versionOf("sets: {}\n") }, reload });
+    expect((await call("GET", "/api/config/files/a.yaml")).status).toBe(404);
+
+    expect(await checked("DELETE", `/api/config/files/b.yml?version=${versionOf("other")}`)).toEqual({
+      status: 409,
+      body: { error: '"b.yml" was changed by someone else since it was opened' },
+    });
+    expect(await checked("DELETE", "/api/config/files/b.yml")).toEqual({ status: 200, body: { reload } });
+    expect((await call("GET", "/api/config/files")).body.files).toEqual([]);
+    await rm(path.join(configDir(), "notes.txt"));
+    await rm(path.join(configDir(), ".hidden.yaml"));
+  });
+
+  it("refuses a write over a change made meanwhile, bad names and files outside the config", async () => {
+    await writeFile(path.join(configDir(), "c.yaml"), "a: 1\n");
+    await writeFile(path.join(dir, "outside.yaml"), "");
+    expect(await call("PUT", "/api/config/files/c.yaml", {}, { content: "x", version: versionOf("a: 0\n") })).toEqual({
+      status: 409,
+      body: { error: '"c.yaml" was changed by someone else since it was opened' },
+    });
+    expect((await call("PUT", "/api/config/files/missing.yaml", {}, { content: "x", version: "v" })).status).toBe(404);
+    for (const name of ["c.txt", ".c.yaml", "c.yaml~", "..%2Foutside.yaml", "sub%2Fc.yaml"]) {
+      expect((await call("PUT", `/api/config/files/${name}`, {}, { content: "x" })).status, name).toBe(400);
+      expect((await call("GET", `/api/config/files/${name}`)).status, name).toBe(404);
+    }
+    expect((await call("POST", "/api/config/files/c.yaml/rename", {}, { to: "../outside.yaml" })).status).toBe(400);
+    expect((await call("POST", "/api/config/files/c.yaml/rename", {}, { to: "c.yaml" })).status).toBe(200);
+    expect((await call("PUT", "/api/config/files/c.yaml", {}, { version: "v" })).status).toBe(400);
+    expect(await readFile(path.join(dir, "outside.yaml"), "utf8")).toBe("");
+    await rm(path.join(configDir(), "c.yaml"));
+  });
+
+  it("edits a single config file but does not add, rename or delete files", async () => {
+    const single = path.join(dir, "single.yaml");
+    await writeFile(single, "repos: {}\n");
+    const server = await buildServer({ ...deps, configFiles: new ConfigFiles(single) });
+    const req = async (method: "GET" | "PUT" | "POST" | "DELETE", url: string, payload?: object) => {
+      const res = await server.inject({ method, url, headers: { host: HOST, authorization: `Bearer ${TOKEN}` }, ...(payload && { payload }) });
+      return { status: res.statusCode, body: res.json() };
+    };
+    try {
+      expect((await req("GET", "/api/config/files")).body).toEqual({
+        directory: false,
+        files: [{ name: "single.yaml", size: 10, modifiedAt: expect.any(Number) }],
+      });
+      expect((await req("GET", "/api/config/files/outside.yaml")).status).toBe(404);
+      const write = await req("PUT", "/api/config/files/single.yaml", { content: "sets: {}\n", version: versionOf("repos: {}\n") });
+      expect(write.status).toBe(200);
+      expect(await readFile(single, "utf8")).toBe("sets: {}\n");
+      expect((await req("PUT", "/api/config/files/new.yaml", { content: "" })).body.error).toMatch(/single file .* cannot be added/);
+      expect((await req("DELETE", "/api/config/files/single.yaml")).status).toBe(409);
+      expect((await req("POST", "/api/config/files/single.yaml/rename", { to: "x.yaml" })).status).toBe(409);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("is off without config editing, and tells how to turn it on", async () => {
+    const off = await buildServer({ ...deps, configFiles: undefined });
+    try {
+      for (const [method, url] of [["GET", "/api/config/files"], ["GET", "/api/config/files/a.yaml"], ["DELETE", "/api/config/files/a.yaml"]] as const) {
+        const res = await off.inject({ method, url, headers: { host: HOST, authorization: `Bearer ${TOKEN}` } });
+        expect(res.statusCode).toBe(409);
+        expect(res.json().error).toContain("--config-edit");
+      }
+    } finally {
+      await off.close();
+    }
+  });
+
+  it("says when the config cannot be written", async () => {
+    if (process.getuid?.() === 0) return; // root writes anyway
+    await writeFile(path.join(configDir(), "ro.yaml"), "");
+    await chmod(configDir(), 0o555);
+    try {
+      expect(await call("PUT", "/api/config/files/ro.yaml", {}, { content: "x", version: versionOf("") })).toEqual({
+        status: 409,
+        body: { error: 'cannot write "ro.yaml": permission denied' },
+      });
+    } finally {
+      await chmod(configDir(), 0o755);
+      await rm(path.join(configDir(), "ro.yaml"));
     }
   });
 });
@@ -523,7 +668,10 @@ describe("OpenAPI document", () => {
         Object.entries(methods).map(([m, op]) => ({ op: `${m.toUpperCase()} ${p}`, codes: Object.keys(op.responses) })),
     );
     expect(operations.map((o) => o.op).sort()).toEqual([
+      "DELETE /api/config/files/{name}",
       "GET /api/cascades",
+      "GET /api/config/files",
+      "GET /api/config/files/{name}",
       "GET /api/events",
       "GET /api/health",
       "GET /api/repos",
@@ -535,11 +683,13 @@ describe("OpenAPI document", () => {
       "GET /api/status",
       "GET /api/summary",
       "POST /api/cascades/{name}/run",
+      "POST /api/config/files/{name}/rename",
       "POST /api/notifications/{name}/test",
       "POST /api/reload",
       "POST /api/repos/{name}/snapshots/{id}/restore",
       "POST /api/runs/{id}/cancel",
       "POST /api/runs/{id}/rerun",
+      "PUT /api/config/files/{name}",
     ]);
     for (const { op, codes } of operations) {
       expect(codes.some((c) => c.startsWith("2"))).toBe(true);

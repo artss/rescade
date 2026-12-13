@@ -13,11 +13,13 @@ import {
   Store,
   warmUp,
   type Config,
+  type Diagnostic,
   type RunnerEvent,
 } from "@rescade/core";
+import { ConfigFiles, nameInConfig, type ConfigDiagnostic } from "./configfiles.js";
 import { Notifier } from "./notify.js";
 import { RepoStates } from "./repos.js";
-import { buildServer, type DaemonStatus, type ReloadResult } from "./server.js";
+import { buildServer, type DaemonStatus, type ReloadOutcome, type ReloadResult } from "./server.js";
 import { allowedHosts, type Settings } from "./settings.js";
 import { VERSION } from "./version.js";
 
@@ -28,7 +30,7 @@ export interface Daemon {
   /** "host:port" the API listens on (the port is the real one when 0 was asked for). */
   address: string;
   /** Rereads the config; on errors keeps the current one. Reloads asked for during one wait for it and do their own. */
-  reload(): Promise<ReloadResult>;
+  reload(): Promise<ReloadOutcome>;
   /** Stops scheduling, interrupts runs in progress and closes the API and the store. */
   stop(): Promise<void>;
 }
@@ -72,7 +74,7 @@ export async function startDaemon(settings: Settings, logger: Logger, options: D
   const status: DaemonStatus = {
     version: VERSION,
     startedAt,
-    config: { path: settings.configDir, loadedAt: startedAt },
+    config: { path: settings.configDir, loadedAt: startedAt, editable: settings.configEdit ?? false },
     ...(settings.restoreDir === undefined ? {} : { restoreDir: settings.restoreDir }),
   };
 
@@ -164,20 +166,21 @@ export async function startDaemon(settings: Settings, logger: Logger, options: D
     if (webDir === undefined) logger.info("the web UI is not built, serving only the API");
     // one at a time: two loads finishing out of order would leave the older config in use
     let reloading: Promise<unknown> = Promise.resolve();
-    const reload = (): Promise<ReloadResult> => {
+    const reload = (): Promise<ReloadOutcome> => {
       const next = reloading.then(reloadNow);
       reloading = next.catch(() => {});
       return next;
     };
-    const reloadNow = async (): Promise<ReloadResult> => {
+    const reloadNow = async (): Promise<ReloadOutcome> => {
       const at = Date.now();
-      const { config: next, errors } = await readConfig(settings.configDir, logger);
-      const result = { at, ok: next !== undefined, errors };
+      const { config: next, errors, diagnostics } = await readConfig(settings.configDir, logger);
+      const result: ReloadResult = { at, ok: next !== undefined, errors };
       status.config.lastReload = result;
+      const outcome = { ...result, diagnostics: diagnostics.map((d) => configDiagnostic(settings.configDir, d)) };
       if (!next) {
         logger.error("config reload failed, keeping the current config");
         notifier.reloaded(result);
-        return result;
+        return outcome;
       }
       config = next;
       status.config.loadedAt = at;
@@ -185,7 +188,7 @@ export async function startDaemon(settings: Settings, logger: Logger, options: D
       scheduler.update(next.cascades);
       logger.info({ cascades: Object.keys(next.cascades).length }, "config reloaded");
       notifier.reloaded(result);
-      return result;
+      return outcome;
     };
 
     const extraHosts = settings.extraHosts;
@@ -206,6 +209,7 @@ export async function startDaemon(settings: Settings, logger: Logger, options: D
       logger,
       heartbeatMs: options.heartbeatMs,
       webDir,
+      ...(settings.configEdit ? { configFiles: new ConfigFiles(settings.configDir) } : {}),
     });
     const host = settings.host;
     await app.listen({ host, port: settings.port });
@@ -213,6 +217,7 @@ export async function startDaemon(settings: Settings, logger: Logger, options: D
     const port = (app.server.address() as { port: number }).port;
     if (extraHosts && hosts) for (const h of allowedHosts(host, port, extraHosts)) hosts.add(h);
     const address = `${host.includes(":") ? `[${host}]` : host}:${port}`;
+    if (settings.configEdit) logger.warn({ path: settings.configDir }, "config editing over the API is on");
     logger.info({ address, cascades: Object.keys(config.cascades).length }, "rescade daemon started");
 
     let stopping: Promise<void> | undefined;
@@ -245,7 +250,7 @@ export async function startDaemon(settings: Settings, logger: Logger, options: D
 }
 
 /** Loads and logs the diagnostics; `config` is absent when there are errors. */
-async function readConfig(dir: string, logger: Logger): Promise<{ config?: Config; errors: string[] }> {
+async function readConfig(dir: string, logger: Logger): Promise<{ config?: Config; errors: string[]; diagnostics: Diagnostic[] }> {
   const loaded = await loadConfig({ path: dir });
   const errors: string[] = [];
   for (const d of loaded.diagnostics) {
@@ -253,7 +258,20 @@ async function readConfig(dir: string, logger: Logger): Promise<{ config?: Confi
     if (d.severity === "error") errors.push(text);
     logger[d.severity === "error" ? "error" : "warn"]({ file: d.file, line: d.line, col: d.col }, text);
   }
-  return loaded.ok ? { config: loaded.config, errors } : { errors };
+  const { diagnostics } = loaded;
+  return loaded.ok ? { config: loaded.config, errors, diagnostics } : { errors, diagnostics };
+}
+
+function configDiagnostic(target: string, d: Diagnostic): ConfigDiagnostic {
+  const file = d.file === undefined ? undefined : nameInConfig(target, d.file);
+  // a file outside the config (cannot happen today) keeps its path in the message
+  const message = d.file !== undefined && file === undefined ? `${d.file}: ${d.message}` : d.message;
+  return {
+    severity: d.severity,
+    message,
+    ...(file === undefined ? {} : { file }),
+    ...(d.line === undefined ? {} : { line: d.line, col: d.col ?? 1 }),
+  };
 }
 
 function logEvent(logger: Logger, e: RunnerEvent): void {

@@ -18,6 +18,7 @@ const connectionText: Record<Connection, [string, string]> = {
 
 export function Layout({ connection, children }: { connection: Connection; children: ReactNode }) {
   const [dot, text] = connectionText[connection];
+  const { data: status } = useStatus();
   return (
     <div className="flex min-h-screen flex-col">
       <header className="border-b border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
@@ -29,6 +30,7 @@ export function Layout({ connection, children }: { connection: Connection; child
             <NavLink href="/">Cascades</NavLink>
             <NavLink href="/runs">Runs</NavLink>
             <NavLink href="/repos">Repos</NavLink>
+            {status?.config.editable && <NavLink href="/config">Config</NavLink>}
           </nav>
           <div className="ml-auto flex items-center gap-4 text-xs text-zinc-500">
             <span className="flex items-center gap-1.5" title="Event stream">

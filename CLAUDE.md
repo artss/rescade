@@ -30,13 +30,13 @@ API под `/api`, остальные пути отдают собранный �
 `/api/repos/:name/snapshots[/:id/ls]`, CLI `snapshots` и `ls`, страница репо `pages/Repo.tsx` (состояние и снапшоты, ссылка с имени на `/repos`),
 снапшот деревом `components/SnapshotTree.tsx` (`@headless-tree`, подгрузка каталога при раскрытии, чекбоксы для restore, логика выбора в `selection.ts`); у шага backup поле
 `repo`, схема базы v2 с миграцией в `Store.open`). Бэкенды restic (`src/config/backends.ts`: префикс `path`, опции по бэкенду, конфликты `env`/`options` в парах
-`copy`/`from`; описание в `docs/backends.md`). 319 тестов vitest (проекты `node` и `web`), фейковый restic в `packages/core/test/fake-restic.mjs`, 9 интеграционных с настоящим restic
+`copy`/`from`; описание в `docs/backends.md`). 328 тестов vitest (проекты `node` и `web`), фейковый restic в `packages/core/test/fake-restic.mjs`, 9 интеграционных с настоящим restic
 (проверено на 0.19.1), пример в `examples/config`.
 
 Шаги 1–7 из DESIGN.md сделаны. Шаг 8: `Dockerfile`, `.github/workflows/ci.yaml` (тесты, затем образ
 в `ghcr.io/artss/rescade` для amd64/arm64), пример `examples/docker`. Виджет для homepage: `GET /api/summary` (плоские счётчики для `customapi`), конфиг в README.
 Лицензия Apache-2.0 (`LICENSE`, `NOTICE` со ссылкой на репо, в образе в `/usr/share/licenses/` вместе с лицензиями restic и shoutrrr).
-Отложено: экран логов демона, веб-редактор конфига.
+Отложено: экран логов демона.
 
 Шаг 9 (восстановление): просмотр снапшотов и restore в ядре, API и CLI сделаны (`runRestore`/`restoreStep` в
 `src/run/cascade.ts`, `Runner.restore`, запуск без `cascade` с полем `restore`, схема базы v3, `--restore-dir` /
@@ -57,6 +57,12 @@ API под `/api`, остальные пути отдают собранный �
 с URL в `SHOUTRRR_URL`, `redact` для ошибок), `--shoutrrr`/`RESCADE_SHOUTRRR`, shoutrrr в образе, `Store.previousOutcome`
 для `recovered`, `markInterrupted` возвращает записи, `RESCADE_PUBLIC_URL` для ссылок, `POST /api/notifications/:name/test`,
 CLI `notify-test`. В тестах фейковый shoutrrr `packages/daemon/test/fake-shoutrrr.mjs` (`shoutrrr.ts`).
+
+Редактирование конфига в вебе (см. DESIGN.md): `--config-edit`/`RESCADE_CONFIG_EDIT`, `packages/daemon/src/configfiles.ts`
+(`ConfigFiles`: список, чтение, атомарная запись с проверкой `version`, переименование, удаление; `nameInConfig`),
+маршруты `/api/config/files[/:name[/rename]]` (после изменения `reload`, в ответе `diagnostics` по файлам), `config.editable`
+в статусе; в вебе `pages/Config.tsx` (лениво, отдельный чанк) и `components/YamlEditor.tsx` (CodeMirror 6, `@codemirror/*`).
+Веб-тесты идут на демоне с каталогом конфига и `configEdit`, файлы страницы конфига называются `zz-*`.
 
 Страницы истории: `offset` и `Store.countRuns`, у `GET /api/runs` заголовок `X-Total-Count` (открыт для CORS),
 в вебе `?page=` в URL и переключатель Newer/Older в `pages/Runs.tsx` (`paging.ts`).
@@ -81,7 +87,7 @@ SIGHUP, `interrupted` после `docker stop` и после `kill -9`). Рел�
 - TypeScript строгий (`strict`, `noUncheckedIndexedAccess`), ESM, `module: NodeNext`: импорты с расширением `.js`.
 - В `tsconfig.base.json` явно `"types": ["node"]` (в TypeScript 7 типы Node по умолчанию не подключаются).
 - Node >= 26 (текущая LTS, проверялось на 26.13): `node:sqlite` без флага и без ExperimentalWarning. `.nvmrc` = `26`, `engineStrict` в
-  `pnpm-workspace.yaml` (проверяет только `pnpm install`, не `pnpm test`). Зависимости: `yaml`, `zod` (v4), `croner`, в CLI и web `date-fns` (`formatTime`), в web `@headless-tree/core` и `/react`, иконки `@mdi/js` (компонент `Icon`); тесты `vitest`.
+  `pnpm-workspace.yaml` (проверяет только `pnpm install`, не `pnpm test`). Зависимости: `yaml`, `zod` (v4), `croner`, в CLI и web `date-fns` (`formatTime`), в web `@headless-tree/core` и `/react`, иконки `@mdi/js` (компонент `Icon`), редактор `codemirror` с `@codemirror/*`; тесты `vitest`.
 - Ядро (`core`) без сетевого кода и без обращений к `process` вне CLI/демона. Внешние процессы запускать
   через `spawn` без shell, секреты передавать через окружение процесса, а не через аргументы.
 - Ошибки конфигурации всегда с позицией (файл, строка, колонка). Одна проверка выдаёт как можно больше ошибок за прогон.
@@ -175,3 +181,7 @@ SIGHUP, `interrupted` после `docker stop` и после `kill -9`). Рел�
 - Go кладёт URL запроса в сетевые ошибки (`Post "https://api.telegram.org/bot<token>/..."`), shoutrrr печатает их
   в stderr: перед логом и ответом API они проходят `redact`. Очереди уведомлений свои у каждого, поэтому порядок
   сообщений гарантирован только внутри одного уведомления.
+- CodeMirror в тестах (happy-dom) работает; текст меняется через `EditorView.findFromDOM(<.cm-content>)` и `dispatch`
+  внутри `act`. В happy-dom нет `window.confirm`, его подменяет `vi.stubGlobal`. Маркеры (`setDiagnostics`) ставятся
+  заново на каждое новое значение пропса, поэтому массив диагностик мемоизирован: иначе каждое нажатие клавиши
+  возвращало бы маркеры на старые позиции.

@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pino } from "pino";
 import type { TestProject } from "vitest/node";
@@ -25,7 +25,10 @@ export default async function setup(project: TestProject) {
     "const f = process.argv[1]; console.log('holding'); const t = setInterval(() => require('fs').existsSync(f) && clearInterval(t), 10)",
     path.join(fake.dir, "release"),
   ]);
-  const configFile = path.join(fake.dir, "rescade.yaml");
+  // a directory, edited by the config page's tests
+  const configDir = path.join(fake.dir, "config");
+  await mkdir(configDir);
+  const configFile = path.join(configDir, "rescade.yaml");
   await writeFile(
     configFile,
     `
@@ -54,7 +57,8 @@ cascades:
     {
       host: "127.0.0.1",
       port: 0,
-      configDir: configFile,
+      configDir,
+      configEdit: true,
       dataDir: path.join(fake.dir, "data"),
       restic: FAKE_RESTIC,
       token: TOKEN,

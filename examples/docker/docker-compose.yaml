@@ -21,6 +21,9 @@ services:
       TZ: Europe/Berlin
       # `rescade restore <repo> <id> [path...]` writes to /restore/<short id>/<full path in the snapshot>
       RESCADE_RESTORE_DIR: /restore
+      # optional: edit the config on the web UI's Config page (mount ./config without :ro then);
+      # anyone with the token can then run any command in the container
+      # RESCADE_CONFIG_EDIT: "1"
       # optional: accept only these Host values ("host:port" on that port, "host" on any)
       # RESCADE_ALLOWED_HOSTS: backup.lan, backup.example.com
     env_file: rescade.env
