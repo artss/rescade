@@ -542,70 +542,49 @@ describe("cascades", () => {
 
 describe("notifications", () => {
   const head = REPOS + SETS + CASCADE;
-  const TOKEN = "123456:ABC-def_1";
+  const URL_TG = "telegram://123456:ABC-def_1@telegram?chats=-100:12";
 
-  it("reads a telegram notification with defaults and merges notifications across files", async () => {
+  it("reads a shoutrrr URL with defaults and merges notifications across files", async () => {
     await write({
-      "00.yaml": head + `notifications:\n  ops:\n    type: telegram\n    token: \${TG}\n    chat: -1001234567890\n`,
-      "01.yaml": `notifications:\n  nightly:\n    type: telegram\n    token: "${TOKEN}"\n    chat: "@backups"\n    thread: 7\n    events: [failed, success, failed]\n    cascades: [c]\n`,
+      "00.yaml": head + `notifications:\n  ops:\n    url: \${NOTIFY_URL}\n`,
+      "01.yaml": `notifications:\n  nightly:\n    url: "discord://token@id"\n    events: [failed, success, failed]\n    cascades: [c]\n`,
     });
-    const r = await load({ PW: "secret", TG: TOKEN });
+    const r = await load({ PW: "secret", NOTIFY_URL: URL_TG });
     expect(lines(r)).toEqual([]);
     expect(r.config!.notifications).toEqual({
-      ops: {
-        type: "telegram",
-        token: TOKEN,
-        chat: "-1001234567890",
-        events: ["failed", "interrupted", "warning", "recovered", "reload-failed", "repo-problem"],
-      },
-      nightly: { type: "telegram", token: TOKEN, chat: "@backups", thread: 7, events: ["failed", "success"], cascades: ["c"] },
+      ops: { url: URL_TG, events: ["failed", "interrupted", "warning", "recovered", "reload-failed", "repo-problem"] },
+      nightly: { url: "discord://token@id", events: ["failed", "success"], cascades: ["c"] },
     });
   });
 
-  it("takes the thread from an environment variable, and no thread from an empty one", async () => {
-    const yaml = (n: string) =>
-      `notifications:\n  ${n}:\n    type: telegram\n    token: "${TOKEN}"\n    chat: \${CHAT}\n    thread: \${THREAD${n === "b" ? ":-" : ""}}\n`;
-    await write({ "00.yaml": head + yaml("a") + yaml("b").replace("notifications:\n", "") });
-    let r = await load({ PW: "x", CHAT: "-100", THREAD: "12" });
-    expect(lines(r)).toEqual([]);
-    expect(r.config!.notifications.a).toMatchObject({ chat: "-100", thread: 12 });
-    expect(r.config!.notifications.b).toMatchObject({ thread: 12 });
-
-    r = await load({ PW: "x", CHAT: "-100", THREAD: "" });
-    expect(r.config!.notifications.b).not.toHaveProperty("thread");
-
-    r = await load({ PW: "x", CHAT: "-100" }, { missingEnv: "warn" });
-    expect(r.ok).toBe(true);
-    expect(r.config!.notifications.a).not.toHaveProperty("thread");
-
-    r = await load({ PW: "x", CHAT: "-100", THREAD: "topic" });
-    expect(lines(r).join("\n")).toMatch(/00\.yaml:\d+:\d+: error: thread must be a positive integer/);
+  it("accepts an unset URL when validating without the environment", async () => {
+    await write({ "00.yaml": head + "notifications:\n  ops:\n    url: ${NOTIFY_URL}\n" });
+    expect(lines(await load({ PW: "x" }, { missingEnv: "warn" }))).toEqual([
+      expect.stringMatching(/warning: environment variable NOTIFY_URL is not set/),
+    ]);
   });
 
   it("reports bad fields, unknown cascades and duplicates with positions", async () => {
     await write({
       "00.yaml":
         head +
-        `notifications:\n  ops:\n    type: slack\n    token: "${TOKEN}"\n    chat: x\n    events: [failed, exploded]\n    cascades: [c, nope]\n  t:\n    type: telegram\n    token: "${TOKEN}"\n    chat: x\n    cascades: [nope]\n`,
-      "01.yaml": `notifications:\n  t:\n    type: telegram\n    token: x\n    chat: x\n`,
+        `notifications:\n  ops:\n    url: api.telegram.org/bot1\n    events: [failed, exploded]\n    cascades: [c, nope]\n  t:\n    url: "generic://x"\n    cascades: [nope]\n`,
+      "01.yaml": `notifications:\n  t:\n    url: "generic://y"\n`,
     });
     const r = await load();
     expect(r.ok).toBe(false);
     const text = lines(r).join("\n");
-    expect(text).toMatch(/00\.yaml:\d+:\d+: error: type must be "telegram"/);
+    expect(text).toMatch(/00\.yaml:\d+:10: error: expected a shoutrrr URL such as "telegram:\/\/TOKEN@telegram\?chats=CHAT"/);
     expect(text).toMatch(/00\.yaml:\d+:\d+: error: expected one of: failed, interrupted/);
     expect(text).toMatch(/00\.yaml:\d+:\d+: error: unknown cascade "nope"/);
     expect(text).toMatch(/01\.yaml:2:3: error: duplicate notification "t"/);
   });
 
-  it("warns about a token that does not look like a bot token, but not about an unset one", async () => {
-    await write({ "00.yaml": head + "notifications:\n  ops:\n    type: telegram\n    token: secret\n    chat: 1\n" });
-    expect(lines(await load())).toEqual([
-      expect.stringMatching(/00\.yaml:\d+:12: warning: this does not look like a Telegram bot token/),
-    ]);
-    await write({ "00.yaml": head + "notifications:\n  ops:\n    type: telegram\n    token: ${TG}\n    chat: 1\n" });
-    expect(lines(await load({ PW: "x" }, { missingEnv: "warn" }))).toEqual([
-      expect.stringMatching(/warning: environment variable TG is not set/),
+  it("tells how to rewrite a telegram notification of before shoutrrr", async () => {
+    await write({ "00.yaml": head + "notifications:\n  ops:\n    type: telegram\n    token: x\n    chat: 1\n" });
+    const r = await load();
+    expect(lines(r)).toEqual([
+      expect.stringMatching(/00\.yaml:\d+:\d+: error: notifications are sent through shoutrrr now: .*url: "telegram:\/\/TOKEN@telegram\?chats=CHAT"/),
     ]);
   });
 });

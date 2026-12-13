@@ -52,6 +52,7 @@ cascades:
       configDir: configFile,
       dataDir: path.join(fake.dir, "data"),
       restic: FAKE_RESTIC,
+      shoutrrr: "shoutrrr",
       token: TOKEN,
       extraHosts: [],
       corsOrigins: new Set(),

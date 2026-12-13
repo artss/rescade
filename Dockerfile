@@ -1,4 +1,4 @@
-# rescade: the daemon (entrypoint), the CLI, the web UI and restic in one image.
+# rescade: the daemon (entrypoint), the CLI, the web UI, restic and shoutrrr (notifications) in one image.
 
 # the build gives plain JS (no native modules), so it runs on the build machine's platform, not emulated
 FROM --platform=$BUILDPLATFORM node:26-alpine AS build
@@ -37,12 +37,29 @@ RUN case "$TARGETARCH" in \
  && install -m 755 /tmp/restic /usr/local/bin/restic \
  && wget -qO /tmp/restic-LICENSE "https://raw.githubusercontent.com/restic/restic/v${RESTIC_VERSION}/LICENSE"
 
+# shoutrrr sends the notifications; the maintained fork (containrrr/shoutrrr has had no release since 0.8.0)
+FROM --platform=$BUILDPLATFORM alpine:3.22 AS shoutrrr
+ARG SHOUTRRR_VERSION=0.26.0
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+      amd64) arch=amd64; sum=6e521065e044dedf7db74fb6e78013efe611365b446fe1066ad365402402d60c ;; \
+      arm64) arch=arm64v8; sum=5c55e544b81c2905a9df1323d8a0523e5876c5db82786866bda764c353c9f094 ;; \
+      *) echo "no shoutrrr checksum for $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+ && wget -qO /tmp/shoutrrr.tar.gz "https://github.com/nicholas-fedor/shoutrrr/releases/download/v${SHOUTRRR_VERSION}/shoutrrr_linux_${arch}_${SHOUTRRR_VERSION}.tar.gz" \
+ && echo "$sum  /tmp/shoutrrr.tar.gz" | sha256sum -c - \
+ && mkdir /tmp/shoutrrr && tar xzf /tmp/shoutrrr.tar.gz -C /tmp/shoutrrr \
+ && install -m 755 /tmp/shoutrrr/shoutrrr /usr/local/bin/shoutrrr \
+ && wget -qO /tmp/shoutrrr-LICENSE "https://raw.githubusercontent.com/nicholas-fedor/shoutrrr/v${SHOUTRRR_VERSION}/LICENSE"
+
 FROM node:26-alpine
 # tini reaps orphaned grandchildren of steps; openssh-client for sftp; tzdata for cascade time zones
 RUN apk add --no-cache tini openssh-client ca-certificates tzdata
 COPY --from=restic /usr/local/bin/restic /usr/local/bin/restic
-# restic's BSD-2-Clause asks for its license next to the binary; ours ships with NOTICE
+# restic's BSD-2-Clause and shoutrrr's MIT ask for their licenses next to the binaries; ours ships with NOTICE
 COPY --from=restic /tmp/restic-LICENSE /usr/share/licenses/restic/LICENSE
+COPY --from=shoutrrr /usr/local/bin/shoutrrr /usr/local/bin/shoutrrr
+COPY --from=shoutrrr /tmp/shoutrrr-LICENSE /usr/share/licenses/shoutrrr/LICENSE
 COPY LICENSE NOTICE /usr/share/licenses/rescade/
 COPY --from=build /out/daemon /opt/rescade/daemon
 COPY --from=build /out/cli /opt/rescade/cli

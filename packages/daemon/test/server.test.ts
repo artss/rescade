@@ -112,8 +112,8 @@ cascades:
       - check: { repo: a, read-data-subset: 1/10 }
       - copy: { from: a, to: b }
 notifications:
-  ops: { type: telegram, token: "1:x", chat: 1 }
-  broken: { type: telegram, token: "1:x", chat: nowhere }
+  ops: { url: "telegram://1:x@telegram?chats=1" }
+  broken: { url: "telegram://1:x@telegram?chats=nowhere" }
 `,
   );
   const loaded = await loadConfig({ path: file });
@@ -159,8 +159,8 @@ notifications:
     store: { runs: () => [run], countRuns: () => 1, run: () => ({ ...run, steps: [step] }), log: () => [log] },
     repos,
     notifier: {
-      test: async (n: { chat: string }) => {
-        if (n.chat === "nowhere") throw new Error("Telegram answered: Bad Request: chat not found");
+      test: async (n: { url: string }) => {
+        if (n.url.endsWith("nowhere")) throw new Error("shoutrrr: failed to send: Bad Request: chat not found");
       },
     },
     restic: { binary: FAKE_RESTIC, env: fake.env() },
@@ -422,13 +422,13 @@ describe("reload", () => {
 });
 
 describe("notification test", () => {
-  it("sends through the named notification and passes on what Telegram said", async () => {
+  it("sends through the named notification and passes on what shoutrrr said", async () => {
     const ok = await call("POST", "/api/notifications/ops/test");
     expect(ok.status).toBe(200);
     expect(ok.body.sentAt).toBeTypeOf("number");
     expect(await call("POST", "/api/notifications/broken/test")).toEqual({
       status: 502,
-      body: { error: "Telegram answered: Bad Request: chat not found" },
+      body: { error: "shoutrrr: failed to send: Bad Request: chat not found" },
     });
     expect(await call("POST", "/api/notifications/nope/test")).toEqual({ status: 404, body: { error: 'unknown notification "nope"' } });
   });

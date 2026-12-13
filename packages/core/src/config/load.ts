@@ -11,7 +11,7 @@ import {
   NotificationSchema,
   RepoSchema,
   SetSchema,
-  TELEGRAM_TOKEN_RE,
+  TELEGRAM_KEYS,
   normalizeCascadeHeader,
   normalizeNotification,
   normalizeRepo,
@@ -211,16 +211,20 @@ export async function loadConfig(options: LoadOptions): Promise<LoadResult> {
       if (!r.success) fromZod(r.error, [], raw).forEach((i) => reportIssue(entry, i));
       else sets.set(name, normalizeSet(r.data));
     } else if (section === "notifications") {
+      const old = isPlainObject(raw) ? TELEGRAM_KEYS.find((k) => k in raw) : undefined;
+      if (old !== undefined) {
+        // the telegram type of before shoutrrr: say how to rewrite it rather than list unknown keys
+        reportIssue(entry, {
+          path: [old],
+          message:
+            'notifications are sent through shoutrrr now: replace type, token, chat and thread with ' +
+            'url: "telegram://TOKEN@telegram?chats=CHAT" (a topic as chats=CHAT:THREAD)',
+        });
+        continue;
+      }
       const r = NotificationSchema.safeParse(raw);
       if (!r.success) fromZod(r.error, [], raw).forEach((i) => reportIssue(entry, i));
-      else {
-        const n = normalizeNotification(r.data);
-        // a placeholder for an unset variable is already reported
-        if (!TELEGRAM_TOKEN_RE.test(n.token) && !/^<\w+ is unset>$/.test(n.token)) {
-          reportIssue(entry, { path: ["token"], message: 'this does not look like a Telegram bot token ("123456:ABC-...")' }, "warning");
-        }
-        notifications.set(name, n);
-      }
+      else notifications.set(name, normalizeNotification(r.data));
     } else {
       declaredCascades.add(name);
       const r = CascadeSchema.safeParse(raw);

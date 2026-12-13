@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Store, type RunRecord } from "@rescade/core";
 import { startDaemon, StartupError, type Daemon, type DaemonOptions, type Settings } from "../src/daemon.js";
 import { FAKE_RESTIC, FakeState } from "../../core/test/helpers/fake.js";
-import { FakeTelegram } from "./telegram.js";
+import { FAKE_SHOUTRRR, FakeShoutrrr } from "./shoutrrr.js";
 
 const TOKEN = "test-token-0123456789";
 
@@ -60,6 +60,7 @@ async function start(
     configDir: configFile,
     dataDir: path.join(fake.dir, "data"),
     restic: FAKE_RESTIC,
+    shoutrrr: "shoutrrr",
     token: TOKEN,
     extraHosts: [],
     corsOrigins: new Set(["https://ui.example"]),
@@ -424,7 +425,7 @@ describe("reload and stop", () => {
 
 describe("notifications", () => {
   it("tells about failed runs, runs interrupted before the start and failed reloads", async () => {
-    const tg = await FakeTelegram.start();
+    const shoutrrr = await FakeShoutrrr.create();
     try {
       const dataDir = path.join(fake.dir, "data");
       await mkdir(dataDir);
@@ -434,28 +435,30 @@ describe("notifications", () => {
 
       const yaml = configYaml(
         `  broken:\n    steps:\n      - run: { command: [${JSON.stringify(process.execPath)}, -e, "process.exit(4)"] }\n` +
-          `notifications:\n  ops: { type: telegram, token: "1:t", chat: 42 }\n`,
+          `notifications:\n  ops: { url: "telegram://1:t@telegram?chats=42" }\n`,
       );
-      await start(yaml, {}, { publicUrl: "https://b.example" }, null, { telegramApi: tg.url, notifyRetryDelaysMs: [] });
-      await tg.waitFor(1);
-      expect(tg.texts()[0]).toMatch(
-        new RegExp(`^⛔ <b>daily</b>: interrupted\nthe daemon stopped during the run\n.*\n<a href="https://b.example/runs/${left.id}">`),
-      );
+      const url = "telegram://1:t@telegram?chats=42";
+      await start(yaml, shoutrrr.env(), { publicUrl: "https://b.example", shoutrrr: FAKE_SHOUTRRR }, null, {
+        notifyRetryDelaysMs: [],
+      });
+      let sent = await shoutrrr.waitFor(1);
+      expect(sent[0]).toMatchObject({ title: "⛔ daily: interrupted" });
+      expect(sent[0]!.message).toMatch(new RegExp(`^the daemon stopped during the run\n.*\nhttps://b.example/runs/${left.id}$`));
 
       const started = await api("POST", "/api/cascades/broken/run");
       await until(() => api("GET", `/api/runs/${started.body.id}`), finished, "the run to finish");
-      await tg.waitFor(2);
-      expect(tg.texts()[1]).toMatch(/^❌ <b>broken<\/b>: failed\nrun .*exit code 4/);
+      sent = await shoutrrr.waitFor(2);
+      expect(sent[1]).toMatchObject({ title: "❌ broken: failed", message: expect.stringMatching(/^run .*exit code 4/) });
 
       await writeFile(path.join(fake.dir, "rescade.yaml"), "cascades: [");
       await daemon!.reload();
-      await tg.waitFor(3);
-      expect(tg.texts()[2]).toMatch(/^❌ config reload failed/);
+      sent = await shoutrrr.waitFor(3);
+      expect(sent[2]!.title).toMatch(/^❌ config reload failed/);
 
       expect((await api("POST", "/api/notifications/ops/test")).status).toBe(200);
-      expect(tg.sent.map((s) => [s.token, s.body.chat_id])).toEqual(Array(4).fill(["1:t", "42"]));
+      expect(shoutrrr.sent().map((s) => s.url)).toEqual(Array(4).fill(url));
     } finally {
-      await tg.close();
+      await shoutrrr.remove();
     }
   });
 });

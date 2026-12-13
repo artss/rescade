@@ -137,21 +137,19 @@ export function normalizeCascadeHeader(v: z.output<typeof CascadeSchema>): Casca
 
 /* ---------- notifications ---------- */
 
+/** A placeholder `--allow-missing-env` puts in place of an unset variable. */
+const UNSET_RE = /^<\w+ is unset>$/;
+
+/** "telegram://...", "discord://...", "generic+https://...": a scheme and something after it. */
+const SHOUTRRR_URL_RE = /^[a-z][a-z0-9+.-]*:\/\/\S/i;
+
 export const NotificationSchema = z.strictObject({
-  type: z.literal("telegram", { error: 'type must be "telegram"' }),
-  token: z.string().min(1),
-  chat: z.union([z.string().min(1), z.number().int()]).transform((v) => String(v)),
-  // A string too, so the topic can come from `${VAR}`: an empty one (or a placeholder for an unset one) means no topic.
-  thread: z
-    .union([z.number(), z.string()])
-    .transform((v, ctx) => {
-      if (v === "" || (typeof v === "string" && /^<\w+ is unset>$/.test(v))) return undefined;
-      const n = typeof v === "number" ? v : /^\d+$/.test(v) ? Number(v) : NaN;
-      if (Number.isSafeInteger(n) && n > 0) return n;
-      ctx.addIssue({ code: "custom", message: "thread must be a positive integer" });
-      return z.NEVER;
-    })
-    .optional(),
+  url: z
+    .string()
+    .refine(
+      (v) => SHOUTRRR_URL_RE.test(v) || UNSET_RE.test(v),
+      'expected a shoutrrr URL such as "telegram://TOKEN@telegram?chats=CHAT" (see https://shoutrrr.nickfedor.com)',
+    ),
   events: z
     .array(z.enum(NOTIFY_EVENTS, { error: `expected one of: ${NOTIFY_EVENTS.join(", ")}` }))
     .min(1, "list at least one event or leave events out for the default ones")
@@ -159,15 +157,12 @@ export const NotificationSchema = z.strictObject({
   cascades: z.array(ref).min(1, "list at least one cascade or leave cascades out for all of them").optional(),
 });
 
-/** What a Telegram bot token looks like: "<bot id>:<secret>". */
-export const TELEGRAM_TOKEN_RE = /^\d+:[\w-]+$/;
+/** Keys of the telegram notifications before shoutrrr: told how to rewrite them instead of "unknown key". */
+export const TELEGRAM_KEYS = ["type", "token", "chat", "thread"] as const;
 
 export function normalizeNotification(v: z.output<typeof NotificationSchema>): Notification {
   return {
-    type: v.type,
-    token: v.token,
-    chat: v.chat,
-    ...(v.thread === undefined ? {} : { thread: v.thread }),
+    url: v.url,
     events: v.events === undefined ? [...DEFAULT_NOTIFY_EVENTS] : [...new Set(v.events)],
     ...(v.cascades === undefined ? {} : { cascades: v.cascades }),
   };

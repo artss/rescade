@@ -34,14 +34,12 @@ export interface Daemon {
 }
 
 export interface DaemonOptions {
-  /** Environment restic starts from. */
+  /** Environment restic and shoutrrr start from. */
   env: Record<string, string | undefined>;
   /** The built web UI; by default the build of @rescade/web if there is one, `null` for none. */
   webDir?: string | null;
   killGraceMs?: number;
   heartbeatMs?: number;
-  /** Bot API base for tests (default https://api.telegram.org). */
-  telegramApi?: string;
   /** Waits between attempts to send a notification. */
   notifyRetryDelaysMs?: number[];
 }
@@ -86,7 +84,8 @@ export async function startDaemon(settings: Settings, logger: Logger, options: D
     store,
     logger,
     ...(settings.publicUrl === undefined ? {} : { publicUrl: settings.publicUrl }),
-    ...(options.telegramApi === undefined ? {} : { telegramApi: options.telegramApi }),
+    shoutrrr: settings.shoutrrr,
+    env: options.env,
     ...(options.notifyRetryDelaysMs === undefined ? {} : { retryDelaysMs: options.notifyRetryDelaysMs }),
   });
   try {

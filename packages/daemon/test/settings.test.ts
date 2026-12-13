@@ -33,6 +33,7 @@ describe("daemon settings", () => {
       dataDir: "/d",
       configDir: "config",
       restic: "restic",
+      shoutrrr: "shoutrrr",
       token: "t",
       repoCheckTimeoutMs: 30_000,
       historyRetentionMs: 180 * 86_400_000,
