@@ -16,7 +16,7 @@ import {
   type Diagnostic,
   type RunnerEvent,
 } from "@rescade/core";
-import { ConfigFiles, nameInConfig, type ConfigDiagnostic } from "./configfiles.js";
+import { configDiagnostic, ConfigFiles } from "./configfiles.js";
 import { Notifier } from "./notify.js";
 import { RepoStates } from "./repos.js";
 import { buildServer, type DaemonStatus, type ReloadOutcome, type ReloadResult } from "./server.js";
@@ -260,18 +260,6 @@ async function readConfig(dir: string, logger: Logger): Promise<{ config?: Confi
   }
   const { diagnostics } = loaded;
   return loaded.ok ? { config: loaded.config, errors, diagnostics } : { errors, diagnostics };
-}
-
-function configDiagnostic(target: string, d: Diagnostic): ConfigDiagnostic {
-  const file = d.file === undefined ? undefined : nameInConfig(target, d.file);
-  // a file outside the config (cannot happen today) keeps its path in the message
-  const message = d.file !== undefined && file === undefined ? `${d.file}: ${d.message}` : d.message;
-  return {
-    severity: d.severity,
-    message,
-    ...(file === undefined ? {} : { file }),
-    ...(d.line === undefined ? {} : { line: d.line, col: d.col ?? 1 }),
-  };
 }
 
 function logEvent(logger: Logger, e: RunnerEvent): void {

@@ -108,6 +108,12 @@ export interface ConfigDiagnostic {
   col?: number;
 }
 
+/** `POST /api/config/check`: the config with unsaved contents, as a reload would find it. */
+export interface ConfigCheck {
+  ok: boolean;
+  diagnostics: ConfigDiagnostic[];
+}
+
 /** The answer to a change of the config files: the file as it is now (absent after a delete) and the reload. */
 export interface ConfigChange {
   file?: { name: string; version: string };

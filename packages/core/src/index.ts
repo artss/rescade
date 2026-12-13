@@ -1,6 +1,8 @@
 export { loadConfig } from "./config/load.js";
 export type { LoadOptions, LoadResult, Origin } from "./config/load.js";
 export { formatDiagnostic } from "./config/diagnostics.js";
+export { configJsonSchema } from "./config/jsonschema.js";
+export type { JsonSchema } from "./config/jsonschema.js";
 export type { Diagnostic, Severity } from "./config/diagnostics.js";
 export { expandString } from "./config/expand.js";
 export { formatDuration, parseDuration } from "./config/schema.js";

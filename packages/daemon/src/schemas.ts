@@ -351,6 +351,16 @@ const ConfigDiagnostic = {
   required: ["severity", "message"],
 } as const;
 
+const ConfigCheck = {
+  $id: "ConfigCheck",
+  type: "object",
+  properties: {
+    ok: { type: "boolean", description: "false: the config has errors" },
+    diagnostics: { type: "array", items: { $ref: "ConfigDiagnostic#" } },
+  },
+  required: ["ok", "diagnostics"],
+} as const;
+
 const ConfigChange = {
   $id: "ConfigChange",
   type: "object",
@@ -517,6 +527,7 @@ export const schemas = [
   ConfigFileList,
   ConfigFile,
   ConfigDiagnostic,
+  ConfigCheck,
   ConfigChange,
   Summary,
   Snapshot,

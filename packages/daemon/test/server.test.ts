@@ -537,6 +537,32 @@ describe("config files", () => {
     }
   });
 
+  it("gives the file format as JSON Schema", async () => {
+    const res = await call("GET", "/api/config/schema");
+    expect(res.status).toBe(200);
+    expect(res.body.properties.cascades.anyOf[0].additionalProperties.properties["on-busy"]).toMatchObject({
+      enum: ["wait", "skip"],
+      description: expect.stringContaining("busy"),
+    });
+  });
+
+  it("checks unsaved contents without writing them", async () => {
+    await writeFile(path.join(configDir(), "d.yaml"), "repos:\n  a: { path: /r/a, password: pw }\n");
+    try {
+      const bad = await checked("POST", "/api/config/check", { files: { "d.yaml": "repos:\n  a: { path: /r/a }\n" } });
+      expect(bad).toEqual({
+        status: 200,
+        body: { ok: false, diagnostics: [{ severity: "error", file: "d.yaml", line: 2, col: expect.any(Number), message: expect.stringContaining("password") }] },
+      });
+      expect(await readFile(path.join(configDir(), "d.yaml"), "utf8")).toContain("password: pw");
+      expect((await checked("POST", "/api/config/check", { files: {} })).body).toEqual({ ok: true, diagnostics: [] });
+      expect((await call("POST", "/api/config/check", {}, { files: { "nope.yaml": "" } })).status).toBe(404);
+      expect((await call("POST", "/api/config/check", {}, { files: "d.yaml" })).status).toBe(400);
+    } finally {
+      await rm(path.join(configDir(), "d.yaml"));
+    }
+  });
+
   it("is off without config editing, and tells how to turn it on", async () => {
     const off = await buildServer({ ...deps, configFiles: undefined });
     try {
@@ -672,6 +698,7 @@ describe("OpenAPI document", () => {
       "GET /api/cascades",
       "GET /api/config/files",
       "GET /api/config/files/{name}",
+      "GET /api/config/schema",
       "GET /api/events",
       "GET /api/health",
       "GET /api/repos",
@@ -683,6 +710,7 @@ describe("OpenAPI document", () => {
       "GET /api/status",
       "GET /api/summary",
       "POST /api/cascades/{name}/run",
+      "POST /api/config/check",
       "POST /api/config/files/{name}/rename",
       "POST /api/notifications/{name}/test",
       "POST /api/reload",

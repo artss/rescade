@@ -41,7 +41,8 @@ The API lives under `/api` and needs `Authorization: Bearer <token>` on every re
 `GET /api/status`, `GET /api/cascades`, `GET /api/runs?cascade=&limit=&before=`, `GET /api/runs/:id`,
 `GET /api/runs/:id/log?step=&after=`, `POST /api/cascades/:name/run`, `POST /api/runs/:id/cancel`,
 `POST /api/reload`, `POST /api/notifications/:name/test`,
-`GET /api/config/files`, `GET|PUT|DELETE /api/config/files/:name`, `POST /api/config/files/:name/rename` (with `--config-edit`),
+`GET /api/config/files`, `GET|PUT|DELETE /api/config/files/:name`, `POST /api/config/files/:name/rename`,
+`POST /api/config/check` (unsaved contents, nothing written) (with `--config-edit`), `GET /api/config/schema` (JSON Schema of a config file),
 `GET /api/repos`, `GET /api/repos/:name/snapshots`, `GET /api/repos/:name/snapshots/:id/ls?path=`,
 `POST /api/repos/:name/snapshots/:id/restore` (body `{ "paths": [...] }`, optional), `GET /api/summary` (flat counts for dashboards), `GET /api/events?run=|cascade=` (server-sent events). The OpenAPI document is at
 `/api/openapi.json`, Swagger UI at `/api/docs` and the health check at `/api/health`, all without the token.
@@ -55,7 +56,9 @@ cascades, runs with live logs, repos and their locks; Reload config in the heade
 warning stays on screen while a reload failed.
 
 With `--config-edit` (`RESCADE_CONFIG_EDIT=1`) a Config page lists the config files (add, rename, delete) and edits
-them in a YAML editor. Every save writes the file and reloads the config; errors and warnings show below the editor
+them in a YAML editor with completion and descriptions of keys. While you type, what does not fit the file format is
+marked at once, and the daemon checks the unsaved changes (references, `${VAR}`, backends) after a pause. Every save
+writes the file and reloads the config; errors and warnings show below the editor
 and in the text. A config with errors is saved all the same and the one loaded before stays in use, so fix it before
 the daemon restarts. A save over a file changed on disk since it was opened is refused. This is off by default:
 with it, anyone with the token can make the daemon run any command (a `run` step) as its user, root in the image.
