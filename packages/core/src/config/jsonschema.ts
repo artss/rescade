@@ -76,6 +76,23 @@ const DESCRIPTIONS: Record<string, string> = {
   "notifications.*.cascades": "Only these cascades (and repos they touch); default: all",
 };
 
+/**
+ * Fields that name another entry, by path as in DESCRIPTIONS, with the section the name is from. They get
+ * `"x-ref": <section>`, so editors can offer the names; whether the entry exists is checked only by the loader.
+ */
+const REFS: Record<string, "repos" | "sets" | "cascades"> = {
+  "repos.*.from": "repos",
+  "cascades.*.steps.[].backup.set": "sets",
+  "cascades.*.steps.[].backup.repo": "repos",
+  "cascades.*.steps.[].retain.repo": "repos",
+  "cascades.*.steps.[].prune.repo": "repos",
+  "cascades.*.steps.[].check.repo": "repos",
+  "cascades.*.steps.[].copy.from": "repos",
+  "cascades.*.steps.[].copy.to": "repos",
+  "cascades.*.steps.[].run.lock.[]": "repos",
+  "notifications.*.cascades.[]": "cascades",
+};
+
 /** Schemas the path segment leads to; alternatives are looked into. */
 function children(schema: JsonSchema, segment: string): JsonSchema[] {
   const alternatives = (schema.anyOf ?? schema.oneOf) as JsonSchema[] | undefined;
@@ -86,11 +103,12 @@ function children(schema: JsonSchema, segment: string): JsonSchema[] {
   return p ? [p] : [];
 }
 
-function describe(root: JsonSchema, path: string, text: string): void {
+/** Sets `key` to `value` on the schemas at `path`; a path that leads nowhere is a mistake here and throws. */
+function annotate(root: JsonSchema, path: string, key: string, value: string): void {
   let nodes = [root];
   for (const segment of path.split(".")) nodes = nodes.flatMap((n) => children(n, segment));
   if (nodes.length === 0) throw new Error(`no schema at ${path}`);
-  for (const n of nodes) n.description = text;
+  for (const n of nodes) n[key] = value;
 }
 
 let cached: JsonSchema | undefined;
@@ -116,7 +134,8 @@ export function configJsonSchema(): JsonSchema {
     notifications: section(NotificationSchema),
   });
   const schema = z.toJSONSchema(file, { io: "input", unrepresentable: "any" }) as JsonSchema;
-  for (const [path, text] of Object.entries(DESCRIPTIONS)) describe(schema, path, text);
+  for (const [path, text] of Object.entries(DESCRIPTIONS)) annotate(schema, path, "description", text);
+  for (const [path, section] of Object.entries(REFS)) annotate(schema, path, "x-ref", section);
   cached = schema;
   return schema;
 }

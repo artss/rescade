@@ -30,7 +30,7 @@ API под `/api`, остальные пути отдают собранный �
 `/api/repos/:name/snapshots[/:id/ls]`, CLI `snapshots` и `ls`, страница репо `pages/Repo.tsx` (состояние и снапшоты, ссылка с имени на `/repos`),
 снапшот деревом `components/SnapshotTree.tsx` (`@headless-tree`, подгрузка каталога при раскрытии, чекбоксы для restore, логика выбора в `selection.ts`); у шага backup поле
 `repo`, схема базы v2 с миграцией в `Store.open`). Бэкенды restic (`src/config/backends.ts`: префикс `path`, опции по бэкенду, конфликты `env`/`options` в парах
-`copy`/`from`; описание в `docs/backends.md`). 339 тестов vitest (проекты `node` и `web`), фейковый restic в `packages/core/test/fake-restic.mjs`, 9 интеграционных с настоящим restic
+`copy`/`from`; описание в `docs/backends.md`). 342 теста vitest (проекты `node` и `web`), фейковый restic в `packages/core/test/fake-restic.mjs`, 9 интеграционных с настоящим restic
 (проверено на 0.19.1), пример в `examples/config`.
 
 Шаги 1–7 из DESIGN.md сделаны. Шаг 8: `Dockerfile`, `.github/workflows/ci.yaml` (тесты, затем образ
@@ -63,7 +63,7 @@ CLI `notify-test`. В тестах фейковый shoutrrr `packages/daemon/te
 маршруты `/api/config/files[/:name[/rename]]` (после изменения `reload`, в ответе `diagnostics` по файлам), `config.editable`
 в статусе; в вебе `pages/Config.tsx` (лениво, отдельный чанк) и `components/YamlEditor.tsx` (CodeMirror 6, `@codemirror/*`).
 Проверка при наборе: JSON Schema `configJsonSchema` (`core/src/config/jsonschema.ts`, `GET /api/config/schema`), в вебе
-`yamlSchema.ts` (валидатор подмножества JSON Schema, автодополнение, описания при наведении) и `POST /api/config/check`
+`yamlSchema.ts` (валидатор подмножества JSON Schema, автодополнение, имена записей в полях-ссылках по `x-ref` из всех файлов, описания при наведении) и `POST /api/config/check`
 (`ConfigFiles.check`, `LoadOptions.overrides`) через 600 мс после паузы.
 Веб-тесты идут на демоне с каталогом конфига и `configEdit`, файлы страницы конфига называются `zz-*`.
 
@@ -192,5 +192,5 @@ SIGHUP, `interrupted` после `docker stop` и после `kill -9`). Рел�
   `"1"`, 400 только на несводимые типы.
 - Загрузчик, найдя ошибки схемы в записи, перекрёстные проверки для неё не делает: «unknown repo» появляется только
   на структурно верном файле (тесты live-проверки на это рассчитаны).
-- Описание в `DESCRIPTIONS` (`jsonschema.ts`) по несуществующему пути бросает при построении схемы: переименование
+- Описание в `DESCRIPTIONS` или пометка в `REFS` (`jsonschema.ts`) по несуществующему пути бросает при построении схемы: переименование
   поля в zod без правки описаний ловит тест ядра.

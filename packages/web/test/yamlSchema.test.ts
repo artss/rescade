@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { configJsonSchema } from "../../core/src/config/jsonschema.js";
-import { contextAt, describeAt, suggest, validate, type JsonSchema } from "../src/yamlSchema.js";
+import { contextAt, describeAt, mergeNames, namesIn, suggest, validate, type JsonSchema } from "../src/yamlSchema.js";
 
 // the schema the daemon serves
 const schema = configJsonSchema() as JsonSchema;
@@ -120,5 +120,36 @@ describe("where the cursor is", () => {
     expect(describeAt(text, text.indexOf("backup") + 2, schema)).toMatchObject({ key: "backup", text: "restic backup of a set into a repo" });
     expect(describeAt(text, text.indexOf("set:") + 1, schema)).toMatchObject({ key: "set", text: "The set to back up" });
     expect(describeAt(text, text.indexOf("home"), schema)).toBeUndefined();
+  });
+
+  it("suggests names of repos, sets and cascades where a field names one, from this file and the others", () => {
+    const others = mergeNames(namesIn("repos:\n  nas: { path: /n, password: p }\nsets:\n  etc: { include: [/etc] }\n"), namesIn("cascades: { weekly: {} }"));
+    const here = "repos:\n  local: { path: /l, password: p }\nsets:\n  home: { include: [/home] }\ncascades:\n  daily:\n";
+    const labels = (marked: string, names = others) => {
+      const { text, pos } = at(here + marked);
+      return suggest(text, pos, schema, names)?.options.map((o) => o.label);
+    };
+    expect(labels("    steps:\n      - backup: { set: |")).toEqual(["home", "etc"]);
+    expect(labels("    steps:\n      - backup: { set: home, repo: |")).toEqual(["local", "nas"]);
+    expect(labels("    steps:\n      - backup:\n          repo: n|")).toEqual(["local", "nas"]);
+    expect(labels("    steps:\n      - copy: { from: local, to: |")).toEqual(["local", "nas"]);
+    expect(labels("    steps:\n      - run: { command: [x], lock: [local, |")).toEqual(["local", "nas"]);
+    expect(labels("    steps:\n      - run:\n          lock:\n            - |")).toEqual(["local", "nas"]);
+    expect(labels("    steps:\n      - retain: { repo: |", {})).toEqual(["local"]);
+    // a repo is not made from itself
+    const { text, pos } = at("repos:\n  a: { path: /a, password: p }\n  b:\n    from: |");
+    expect(suggest(text, pos, schema)?.options.map((o) => o.label)).toEqual(["a"]);
+    // lists of values from the schema and of cascades
+    expect(labels("notifications:\n  ops:\n    cascades: [|")).toEqual(["daily", "weekly"]);
+    expect(labels("notifications:\n  ops:\n    events:\n      - fa|")).toContain("failed");
+    // other strings get no names
+    expect(labels("    steps:\n      - run: { command: [x], cwd: |")).toBeUndefined();
+  });
+
+  it("takes names from what parses of a file", () => {
+    expect(namesIn("repos:\n  a: {}\n  b:\nsets: [x]\ncascades:\n  c: {}\n")).toEqual({ repos: ["a", "b"], cascades: ["c"] });
+    expect(namesIn("repos: [")).toEqual({});
+    expect(namesIn("")).toEqual({});
+    expect(mergeNames({ repos: ["a", "b"] }, { repos: ["b", "c"], sets: ["s"] })).toEqual({ repos: ["a", "b", "c"], sets: ["s"] });
   });
 });
