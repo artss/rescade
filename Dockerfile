@@ -50,7 +50,7 @@ RUN case "$TARGETARCH" in \
  && echo "$sum  /tmp/shoutrrr.tar.gz" | sha256sum -c - \
  && mkdir /tmp/shoutrrr && tar xzf /tmp/shoutrrr.tar.gz -C /tmp/shoutrrr \
  && install -m 755 /tmp/shoutrrr/shoutrrr /usr/local/bin/shoutrrr \
- && wget -qO /tmp/shoutrrr-LICENSE "https://raw.githubusercontent.com/nicholas-fedor/shoutrrr/v${SHOUTRRR_VERSION}/LICENSE"
+ && wget -qO /tmp/shoutrrr-LICENSE "https://raw.githubusercontent.com/nicholas-fedor/shoutrrr/v${SHOUTRRR_VERSION}/LICENSE.md"
 
 FROM node:26-alpine
 # tini reaps orphaned grandchildren of steps; openssh-client for sftp; tzdata for cascade time zones
