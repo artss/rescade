@@ -115,7 +115,7 @@ export function sharedSettingsIssues(
   const hint =
     "restic runs once for both repos; copy into both from a repo on another backend, put REST credentials " +
     "into the URL and SFTP keys into ~/.ssh/config, or use the rclone backend with a remote per account " +
-    "(see docs/backends.md)";
+    "(see https://artss.github.io/rescade/guide/backends)";
 
   const compare = (kind: "env" | "option", a: Record<string, string>, b: Record<string, string>) => {
     const differ: string[] = [];

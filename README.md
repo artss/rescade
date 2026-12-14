@@ -2,7 +2,10 @@
 
 Cascades of restic commands on a schedule, described in YAML. The daemon `rescaded` runs them by
 schedule, keeps the history in SQLite and serves an HTTP API; the `rescade` command talks to it, and
-can also validate a config or run a cascade on its own. A web interface comes later.
+can also validate a config or run a cascade on its own; the daemon also serves a web interface.
+
+**Documentation: <https://artss.github.io/rescade/>** ([installation](https://artss.github.io/rescade/guide/install),
+[config reference](https://artss.github.io/rescade/reference/config)).
 
 Requires Node >= 26 (the current LTS, for the built-in `node:sqlite`) and restic >= 0.17 (`rescaded` and `rescade run --local`
 warn about an older one: it does not report a missing repo or a wrong password with their own exit codes).
@@ -14,6 +17,7 @@ warn about an older one: it does not report a missing repo or a wrong password w
     pnpm test:integration    # with real restic ($RESCADE_RESTIC or from PATH), ~30 s
     pnpm validate:example    # validates examples/config, unset ${VAR} as warnings
     pnpm build && node packages/cli/dist/index.js run --local <cascade> --config-dir <dir>
+    pnpm docs:dev            # the docs site (docs/, VitePress) on http://localhost:5173/rescade/
 
 `run --local` runs one cascade in the foreground, without the daemon. The first Ctrl+C stops the
 current step (SIGTERM, then SIGKILL), the second exits at once.
@@ -132,7 +136,7 @@ A directory of `*.yaml` / `*.yml` files (or a single file), set with `--config-d
 - `from:` on a repo says which repo it is created from (`restic init --from-repo --copy-chunker-params`).
 - Any restic backend works (local, sftp, rest, s3, swift, b2, azure, gs, rclone): credentials go into the
   repo's `env` (taken from the daemon's environment with `${VAR}`), backend options into `options`
-  (`-o key=value`). Details and caveats, in Russian: `docs/backends.md`.
+  (`-o key=value`). Details and caveats: [restic backends](https://artss.github.io/rescade/guide/backends).
 - `run` takes `command` as a list of arguments; `shell: true` takes a string. Default timeout 1h.
   The command gets only the step's `env`, not the daemon's environment.
 - `group` on a repo or a cascade puts it under a collapsible heading in the web interface; entries

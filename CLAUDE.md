@@ -30,7 +30,7 @@ API под `/api`, остальные пути отдают собранный �
 `/api/repos/:name/snapshots[/:id/ls]`, CLI `snapshots` и `ls`, страница репо `pages/Repo.tsx` (состояние и снапшоты, ссылка с имени на `/repos`),
 снапшот деревом `components/SnapshotTree.tsx` (`@headless-tree`, подгрузка каталога при раскрытии, чекбоксы для restore, логика выбора в `selection.ts`); у шага backup поле
 `repo`, схема базы v2 с миграцией в `Store.open`). Бэкенды restic (`src/config/backends.ts`: префикс `path`, опции по бэкенду, конфликты `env`/`options` в парах
-`copy`/`from`; описание в `docs/backends.md`). 342 теста vitest (проекты `node` и `web`), фейковый restic в `packages/core/test/fake-restic.mjs`, 9 интеграционных с настоящим restic
+`copy`/`from`; описание в `docs/guide/backends.md`). 343 теста vitest (проекты `node` и `web`), фейковый restic в `packages/core/test/fake-restic.mjs`, 9 интеграционных с настоящим restic
 (проверено на 0.19.1), пример в `examples/config`.
 
 Шаги 1–7 из DESIGN.md сделаны. Шаг 8: `Dockerfile`, `.github/workflows/ci.yaml` (тесты, затем образ
@@ -70,6 +70,11 @@ CLI `notify-test`. В тестах фейковый shoutrrr `packages/daemon/te
 Страницы истории: `offset` и `Store.countRuns`, у `GET /api/runs` заголовок `X-Total-Count` (открыт для CORS),
 в вебе `?page=` в URL и переключатель Newer/Older в `pages/Runs.tsx` (`paging.ts`).
 
+Сайт документации https://artss.github.io/rescade/ (VitePress, исходники в `docs/`, конфиг `docs/.vitepress/config.mts`,
+`DESIGN.md` в сборку не входит; публикует `.github/workflows/docs.yaml` через GitHub Pages из `main`). Страницы на английском:
+`guide/*` пишутся руками, `reference/config.md` генерирует `scripts/config-reference.ts` из `configJsonSchema()`
+(описания из `DESCRIPTIONS`), тест `scripts/config-reference.test.ts` сверяет файл со схемой.
+
 Проверено на Linux: `pnpm test:integration` (restic 0.19.1 с релиза), образ с bind mount настоящих каталогов
 под `/host` (backup файлов только для root, родительский снапшот при повторе, `copy` с `from`, restore со снятием префикса,
 SIGHUP, `interrupted` после `docker stop` и после `kill -9`). Релиз из CI: тег `v0.1.0`, публичный образ
@@ -84,6 +89,8 @@ SIGHUP, `interrupted` после `docker stop` и после `kill -9`). Рел�
     pnpm --filter @rescade/web dev   # UI на vite с прокси /api на демон ($RESCADE_URL)
     pnpm validate:example    # собирает и валидирует examples/config
     pnpm vitest run -u packages/daemon/test/server.test.ts   # обновить docs/openapi.json после смены API
+    pnpm vitest run -u scripts/config-reference.test.ts      # обновить docs/reference/config.md после смены схемы конфига
+    pnpm docs:dev / pnpm docs:build                          # сайт документации (VitePress)
 
 ## Соглашения
 
@@ -192,5 +199,8 @@ SIGHUP, `interrupted` после `docker stop` и после `kill -9`). Рел�
   `"1"`, 400 только на несводимые типы.
 - Загрузчик, найдя ошибки схемы в записи, перекрёстные проверки для неё не делает: «unknown repo» появляется только
   на структурно верном файле (тесты live-проверки на это рассчитаны).
+- VitePress собирает Markdown как шаблоны Vue: `{{ ... }}` вне блоков кода (например, шаблоны homepage) надо оборачивать
+  в `<code v-pre>`, а `<name>` писать только внутри кода, иначе это тег. Мёртвые ссылки между страницами валят сборку,
+  якоря (`#...`) не проверяются.
 - Описание в `DESCRIPTIONS` или пометка в `REFS` (`jsonschema.ts`) по несуществующему пути бросает при построении схемы: переименование
   поля в zod без правки описаний ловит тест ядра.
