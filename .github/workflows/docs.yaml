@@ -1,0 +1,47 @@
+name: docs
+
+# the docs site, https://artss.github.io/rescade/: built on every pull request that touches it, published from main
+on:
+  push:
+    branches: [main]
+    paths: [docs/**, package.json, pnpm-lock.yaml, .github/workflows/docs.yaml]
+  pull_request:
+    paths: [docs/**, package.json, pnpm-lock.yaml, .github/workflows/docs.yaml]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # "Last updated" on the pages comes from git history
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm docs:build
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: docs/.vitepress/dist
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    # one deployment at a time; a newer push does not cancel one already going
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

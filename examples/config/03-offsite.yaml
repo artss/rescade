@@ -1,4 +1,4 @@
-# Off-site copies of the system repo, one per restic backend (see docs/backends.md).
+# Off-site copies of the system repo, one per restic backend (see https://artss.github.io/rescade/guide/backends).
 # Secrets come from the daemon's environment (for example EnvironmentFile= in the systemd unit),
 # files with keys are referenced by path.
 
