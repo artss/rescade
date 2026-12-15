@@ -2,12 +2,15 @@
 import { parseArgs } from "node:util";
 import {
   checkResticVersion,
+  checkSources,
   formatDiagnostic,
   formatDuration,
   loadConfig,
   parseDuration,
   runCascade,
   type RunEvent,
+  type Severity,
+  type SourceTools,
 } from "@rescade/core";
 import { ApiClient, ClientError, resolveConnection } from "./client.js";
 import { logLine, RUN_EXIT, stepLine } from "./output.js";
@@ -31,8 +34,8 @@ import {
 const HELP = `rescade - cascades of restic commands
 
 Usage:
-  rescade validate [--config-dir <path>] [--allow-missing-env] [--json]
-  rescade run --local <cascade> [--config-dir <path>] [--restic <path>]
+  rescade validate [--config-dir <path>] [--allow-missing-env] [--online] [--json]
+  rescade run --local <cascade> [--config-dir <path>] [--restic <path>] [--pg-bin-dir <path>]
 
   through the daemon:
   rescade run <cascade> [--detach]    start a cascade and follow it (Ctrl+C cancels it)
@@ -55,6 +58,11 @@ Options:
   --config-dir <path>   directory with *.yaml files, or a single file
                         (default: $RESCADE_CONFIG_DIR, then ./config)
   --allow-missing-env   validate: report unset \${VAR} as warnings instead of errors
+  --online              validate: also connect to the sources that can be checked (postgres): login,
+                        databases, server version against the bundled pg_dump; one that does not
+                        answer is a warning
+  --pg-bin-dir <path>   validate --online, run --local: directory with psql, pg_dump and pg_dumpall
+                        (default: $RESCADE_PG_BIN_DIR, then PATH)
   --json                machine-readable output
   --local               run: run the cascade in this process, without the daemon
   --restic <path>       run --local: restic binary (default: $RESCADE_RESTIC, then restic)
@@ -66,11 +74,11 @@ Options:
   -V, --version         show the version of rescade
 
 Environment:
-  RESCADE_REPO_CHECK_TIMEOUT   run --local: how long to wait for a repo to answer before a step,
+  RESCADE_REPO_CHECK_TIMEOUT   run --local, validate --online: how long to wait for a repo or a source to answer,
                                e.g. "30s" or "5m" (default: 2m)
 
 Exit codes:
-  validate  0 valid, 1 config has errors, 2 bad usage
+  validate  0 valid, 1 config has errors (with --online also: a source failed its check), 2 bad usage
   run       0 success, 3 warning, 1 failed, interrupted or config errors, 130 cancelled,
             75 skipped (repos busy or the cascade already running), 2 bad usage
   rerun     as run; 1 also when the run cannot be rerun
@@ -84,6 +92,24 @@ function usageError(e: unknown): number {
   return 2;
 }
 
+/** RESCADE_REPO_CHECK_TIMEOUT: undefined when unset, "bad" (reported) when it is not a duration. */
+function readCheckTimeout(): number | undefined | "bad" {
+  const text = process.env.RESCADE_REPO_CHECK_TIMEOUT;
+  if (text === undefined || text === "") return undefined;
+  try {
+    return parseDuration(text);
+  } catch {
+    console.error(`rescade: RESCADE_REPO_CHECK_TIMEOUT: expected a duration such as "30s" or "5m", got "${text}"`);
+    return "bad";
+  }
+}
+
+/** Where the PostgreSQL client programs are: --pg-bin-dir, then RESCADE_PG_BIN_DIR, then PATH. */
+function pgTools(flag: string | undefined): SourceTools {
+  const dir = flag ?? process.env.RESCADE_PG_BIN_DIR;
+  return dir === undefined || dir === "" ? {} : { pgBinDir: dir };
+}
+
 async function validate(argv: string[]): Promise<number> {
   let parsed;
   try {
@@ -92,6 +118,8 @@ async function validate(argv: string[]): Promise<number> {
       options: {
         "config-dir": { type: "string" },
         "allow-missing-env": { type: "boolean", default: false },
+        online: { type: "boolean", default: false },
+        "pg-bin-dir": { type: "string" },
         json: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
@@ -106,11 +134,38 @@ async function validate(argv: string[]): Promise<number> {
     return 0;
   }
 
+  if (values.online && values["allow-missing-env"]) {
+    console.error("rescade: --online needs every variable set; it cannot go with --allow-missing-env");
+    return 2;
+  }
+  const checkTimeout = readCheckTimeout();
+  if (checkTimeout === "bad") return 2;
+
   const target = values["config-dir"] ?? process.env.RESCADE_CONFIG_DIR ?? "config";
   const result = await loadConfig({
     path: target,
     missingEnv: values["allow-missing-env"] ? "warn" : "error",
   });
+  const online: string[] = [];
+  if (values.online && result.ok && result.config) {
+    const checked = await checkSources(result.config, {
+      tools: pgTools(values["pg-bin-dir"]),
+      env: process.env,
+      ...(checkTimeout === undefined ? {} : { timeoutMs: checkTimeout }),
+    });
+    for (const [name, r] of checked.results) {
+      const at = result.origins[`sources/${name}`];
+      const add = (severity: Severity, message: string) =>
+        result.diagnostics.push({ severity, message: `source "${name}": ${message}`, ...(at ?? {}) });
+      if (r.ok) {
+        if (r.info !== undefined) online.push(`source "${name}": ${r.info}`);
+        r.warnings.forEach((w) => add("warning", w));
+      } else {
+        add(r.problem === "error" ? "error" : "warning", r.reason);
+      }
+    }
+    result.ok = !result.diagnostics.some((d) => d.severity === "error");
+  }
 
   if (values.json) {
     const { config, ...rest } = result;
@@ -124,6 +179,7 @@ async function validate(argv: string[]): Promise<number> {
   const errors = result.diagnostics.filter((d) => d.severity === "error").length;
   const warnings = result.diagnostics.length - errors;
   if (result.ok && result.config) {
+    for (const line of online) console.log(line);
     const s = summarize(result.config)!;
     const w = warnings > 0 ? `, ${warnings} warning${warnings === 1 ? "" : "s"}` : "";
     console.log(
@@ -144,6 +200,7 @@ async function run(argv: string[]): Promise<number> {
         "config-dir": { type: "string" },
         local: { type: "boolean", default: false },
         restic: { type: "string" },
+        "pg-bin-dir": { type: "string" },
         detach: { type: "boolean", default: false },
         json: { type: "boolean", default: false },
         ...CONNECTION_OPTIONS,
@@ -168,16 +225,8 @@ async function run(argv: string[]): Promise<number> {
     return runRemote(await connect(values), cascadeName, values.detach, values.json);
   }
 
-  let repoCheckTimeoutMs: number | undefined;
-  const checkTimeout = process.env.RESCADE_REPO_CHECK_TIMEOUT;
-  if (checkTimeout !== undefined && checkTimeout !== "") {
-    try {
-      repoCheckTimeoutMs = parseDuration(checkTimeout);
-    } catch {
-      console.error(`rescade: RESCADE_REPO_CHECK_TIMEOUT: expected a duration such as "30s" or "5m", got "${checkTimeout}"`);
-      return 2;
-    }
-  }
+  const repoCheckTimeoutMs = readCheckTimeout();
+  if (repoCheckTimeoutMs === "bad") return 2;
 
   const target = values["config-dir"] ?? process.env.RESCADE_CONFIG_DIR ?? "config";
   const loaded = await loadConfig({ path: target });
@@ -229,6 +278,7 @@ async function run(argv: string[]): Promise<number> {
     env: process.env,
     signal: ac.signal,
     repoCheckTimeoutMs,
+    tools: pgTools(values["pg-bin-dir"]),
     onEvent,
   });
   console.log(`cascade "${cascadeName}": ${result.status} in ${formatDuration(result.finishedAt - result.startedAt)}`);

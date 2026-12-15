@@ -33,7 +33,24 @@ export interface FilesSource {
   excludeCaches: boolean;
 }
 
-export type BackupSource = FilesSource;
+/** A PostgreSQL server reached over the network: logical dumps (pg_dump, pg_dumpall) in plain SQL. */
+export interface PostgresSource {
+  type: "postgres";
+  host: string;
+  port: number;
+  user: string;
+  /** Passed to the client programs as PGPASSWORD; absent for trust or certificate logins. */
+  password?: string;
+  /** Databases to dump, each with pg_dump; "all" dumps the whole cluster with pg_dumpall. */
+  databases: string[] | "all";
+  /** PGSSLMODE. */
+  sslmode?: string;
+  tags: string[];
+}
+
+export type BackupSource = FilesSource | PostgresSource;
+
+export type SourceKind = BackupSource["type"];
 
 interface StepBase {
   /** Optional label shown in status and logs. */

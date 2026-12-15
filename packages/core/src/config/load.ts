@@ -10,12 +10,11 @@ import {
   CascadeSchema,
   NotificationSchema,
   RepoSchema,
-  SourceSchema,
   TELEGRAM_KEYS,
   normalizeCascadeHeader,
   normalizeNotification,
   normalizeRepo,
-  normalizeSource,
+  parseSource,
 } from "./schema.js";
 import { checkSemantics, type CascadeDraft, type Section } from "./semantic.js";
 import { validateStep } from "./steps.js";
@@ -211,9 +210,9 @@ export async function loadConfig(options: LoadOptions): Promise<LoadResult> {
       }
     } else if (section === "sources") {
       declaredSources.add(name);
-      const r = SourceSchema.safeParse(raw);
-      if (!r.success) fromZod(r.error, [], raw).forEach((i) => reportIssue(entry, i));
-      else sources.set(name, normalizeSource(r.data));
+      const r = parseSource(raw);
+      r.issues.forEach((i) => reportIssue(entry, i));
+      if (r.source) sources.set(name, r.source);
     } else if (section === "notifications") {
       const old = isPlainObject(raw) ? TELEGRAM_KEYS.find((k) => k in raw) : undefined;
       if (old !== undefined) {

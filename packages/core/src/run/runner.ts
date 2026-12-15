@@ -13,7 +13,7 @@ import {
 } from "./cascade.js";
 import { RepoLocks, type AcquireOptions, type LockOwner } from "./locks.js";
 
-export interface RunnerOptions extends Pick<RunOptions, "restic" | "env" | "killGraceMs" | "repoCheckTimeoutMs"> {
+export interface RunnerOptions extends Pick<RunOptions, "restic" | "env" | "killGraceMs" | "repoCheckTimeoutMs" | "tools"> {
   store: Store;
   /** Where snapshots are restored (`<restoreDir>/<short id>`); without it `restore` is refused. */
   restoreDir?: string;
@@ -244,6 +244,7 @@ export class Runner {
       env: this.options.env,
       killGraceMs: this.options.killGraceMs,
       repoCheckTimeoutMs: this.options.repoCheckTimeoutMs,
+      ...(this.options.tools === undefined ? {} : { tools: this.options.tools }),
       signal: controller.signal,
       onEvent,
       onRepoChecked: (repo, result) => this.emit({ kind: "repo", repo, result, at: Date.now() }),

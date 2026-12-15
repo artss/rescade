@@ -27,6 +27,8 @@ export function stepDetails(s: CascadeStep): StepDetail[] {
     case "backup": {
       add("To", `${s.source} -> ${s.repo}`, named);
       add("Paths", s.include.join(", "));
+      add("Server", s.server);
+      add("Databases", s.databases === "all" ? "all (pg_dumpall)" : s.databases?.join(", "));
       add("Exclude", s.exclude.join(", "));
       add("Tags", s.tags.join(", "));
       const flags = [s.oneFileSystem && "one file system", s.excludeCaches && "exclude caches"].filter(Boolean);

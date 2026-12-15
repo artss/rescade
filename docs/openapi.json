@@ -354,6 +354,41 @@
             "type": "string",
             "description": "backup"
           },
+          "sourceType": {
+            "type": "string",
+            "enum": [
+              "files",
+              "postgres"
+            ],
+            "description": "backup: the type of the source"
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "backup of a postgres source: user@host:port"
+          },
+          "databases": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "all"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "backup of a postgres source: the databases, or \"all\" for the whole cluster"
+          },
           "repo": {
             "type": "string",
             "description": "backup, retain, prune, check"

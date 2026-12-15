@@ -736,10 +736,21 @@ describe("misc", () => {
     expect(r.config!.sources.a!.type).toBe("files");
     expect(r.config!.sources.b!.type).toBe("files");
 
-    await write({ "00.yaml": "sources:\n  a: { type: postgres, include: [/a] }\n" });
-    expect(lines(await load())).toEqual([expect.stringMatching(/^00\.yaml:2:\d+: error: expected one of: files$/)]);
+    await write({ "00.yaml": "sources:\n  a: { type: mysql, include: [/a] }\n" });
+    expect(lines(await load())).toEqual([expect.stringMatching(/^00\.yaml:2:\d+: error: expected one of: files, postgres$/)]);
   });
 
+  it("refuses tags that rescade sets itself", async () => {
+    await write({
+      "00.yaml":
+        REPOS + "sources:\n  s: { include: [/x], tags: [ok, source:x] }\ncascades:\n  c:\n    steps:\n      - backup: { source: s, repo: a, tags: [type:pg] }\n",
+    });
+    const text = lines(await load());
+    expect(text).toEqual([
+      expect.stringMatching(/^00\.yaml:14:\d+: error: tags starting with "source:" or "type:" are set by rescade itself$/),
+      expect.stringMatching(/^00\.yaml:18:\d+: error: tags starting with "source:" or "type:" are set by rescade itself$/),
+    ]);
+  });
   it("tells that sets and set are called sources and source now", async () => {
     await write({
       "00.yaml": REPOS + "sets:\n  s: { include: [/x] }\ncascades:\n  c:\n    steps:\n      - backup: { set: s, repo: a }\n",
@@ -754,6 +765,77 @@ describe("misc", () => {
     const r = await load();
     expect(r.ok).toBe(false);
     expect(r.config).toBeUndefined();
+  });
+});
+
+describe("postgres sources", () => {
+  it("reads a postgres source with defaults", async () => {
+    await write({
+      "00.yaml":
+        "sources:\n  db:\n    type: postgres\n    host: db.local\n    user: app\n    password: ${PW}\n    databases: [app, wiki]\n" +
+        "  all:\n    type: postgres\n    host: db.local\n    port: ${PORT}\n    user: postgres\n    databases: all\n    sslmode: require\n    tags: [pg]\n",
+    });
+    const r = await load({ PW: "secret", PORT: "5433" });
+    expect(lines(r)).toEqual([]);
+    expect(r.config!.sources.db).toEqual({
+      type: "postgres",
+      host: "db.local",
+      port: 5432,
+      user: "app",
+      password: "secret",
+      databases: ["app", "wiki"],
+      tags: [],
+    });
+    expect(r.config!.sources.all).toEqual({
+      type: "postgres",
+      host: "db.local",
+      port: 5433,
+      user: "postgres",
+      databases: "all",
+      sslmode: "require",
+      tags: ["pg"],
+    });
+  });
+
+  it("needs host, user and databases", async () => {
+    await write({ "00.yaml": "sources:\n  db: { type: postgres }\n" });
+    const text = lines(await load()).join("\n");
+    expect(text).toMatch(/missing required field "host"/);
+    expect(text).toMatch(/missing required field "user"/);
+    expect(text).toMatch(/missing required field "databases"/);
+  });
+
+  it("checks databases, port and sslmode", async () => {
+    const source = (extra: string) => `sources:\n  db: { type: postgres, host: h, user: u, ${extra} }\n`;
+    const cases: Array<[string, RegExp]> = [
+      ["databases: []", /list at least one database or write "all"/],
+      ["databases: everything", /expected a list of database names or "all"/],
+      ["databases: [a, a]", /a database is listed more than once/],
+      ['databases: ["host=evil"]', /must not contain "=" or start with postgres:\/\//],
+      ['databases: ["postgresql://x/y"]', /must not contain "=" or start with postgres:\/\//],
+      ["databases: [a], port: 70000", /expected a port number from 1 to 65535/],
+      ["databases: [a], port: five", /expected a port number/],
+      ["databases: [a], sslmode: maybe", /expected one of: disable, allow, prefer, require, verify-ca, verify-full/],
+    ];
+    for (const [extra, message] of cases) {
+      await write({ "00.yaml": source(extra) });
+      const text = lines(await load());
+      expect(text, extra).toHaveLength(1);
+      expect(text[0], extra).toMatch(message);
+    }
+  });
+
+  it("names the type that keys of another type belong to", async () => {
+    await write({
+      "00.yaml":
+        "sources:\n  db: { type: postgres, host: h, user: u, databases: [a], include: [/x], exclude: [y] }\n  f: { include: [/x], host: h, databases: all }\n",
+    });
+    expect(lines(await load())).toEqual([
+      expect.stringMatching(/^00\.yaml:2:\d+: error: "include" is only for files sources \(this one is postgres\)$/),
+      expect.stringMatching(/^00\.yaml:2:\d+: error: "exclude" is only for files sources \(this one is postgres\)$/),
+      expect.stringMatching(/^00\.yaml:3:\d+: error: "host" is only for postgres sources \(this one is files\)$/),
+      expect.stringMatching(/^00\.yaml:3:\d+: error: "databases" is only for postgres sources \(this one is files\)$/),
+    ]);
   });
 });
 

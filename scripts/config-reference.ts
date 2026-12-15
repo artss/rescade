@@ -107,7 +107,7 @@ Every key a config file may hold. A key not listed here is an error. The [config
 explains how the pieces fit together; [examples/config](https://github.com/artss/rescade/tree/main/examples/config)
 is a complete example.
 
-A config file has up to four sections: \`repos\`, \`sets\`, \`cascades\` and \`notifications\`. Each is a mapping
+A config file has up to four sections: \`repos\`, \`sources\`, \`cascades\` and \`notifications\`. Each is a mapping
 from names to entries; the entries of all files are merged by name, and the same name in two files is an error.
 Names start with a letter or a digit and hold letters, digits, \`.\`, \`_\` and \`-\`.
 
@@ -134,6 +134,14 @@ steps:
 | \`name\` | string | | Name of the step in runs and logs. |
 `;
 
+/** What each type of source is, above its table. */
+const SOURCE_INTROS: Record<string, string> = {
+  files: "Files and directories on disk; the default type, so `type` may be left out.",
+  postgres:
+    "A PostgreSQL server reached over the network: each run dumps the databases in plain SQL (pg_dump, or pg_dumpall " +
+    "for `all`) into one snapshot. The password goes to the client programs as `PGPASSWORD`, never as an argument.",
+};
+
 /** docs/reference/config.md */
 export function configReference(): string {
   const root = configJsonSchema();
@@ -154,6 +162,16 @@ export function configReference(): string {
       for (const item of items) {
         const [action, body] = Object.entries(item.properties as Record<string, JsonSchema>).find(([k]) => k !== "name")!;
         render({ heading: action, intro: prose(body.description as string), schema: body }, out);
+      }
+      continue;
+    }
+    const kinds = entry.anyOf as JsonSchema[] | undefined;
+    if (kinds) {
+      // sources: a table for each type, told apart by `type`
+      if (entry.description) out.push(prose(entry.description as string), "");
+      for (const kind of kinds) {
+        const type = ((kind.properties as Record<string, JsonSchema>).type!.enum as string[])[0]!;
+        render({ heading: `${name}.<name>, type: ${type}`, intro: SOURCE_INTROS[type] ?? "", schema: kind }, out);
       }
       continue;
     }

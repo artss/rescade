@@ -1,4 +1,4 @@
-import type { BackupSource, BackupStep, CheckStep, PruneStep, Repo, Retention } from "../config/types.js";
+import type { BackupStep, CheckStep, FilesSource, PruneStep, Repo, Retention } from "../config/types.js";
 import type { EnsureResult } from "./ensure.js";
 import { runProcess, type ProcessResult, type Stream } from "./process.js";
 
@@ -121,7 +121,7 @@ export const catLockArgs = (id: string): string[] => ["cat", "lock", "--no-lock"
 /** With `fromRepo`, the source comes from RESTIC_FROM_REPOSITORY. */
 export const initArgs = (fromRepo: boolean): string[] => (fromRepo ? ["init", "--copy-chunker-params"] : ["init"]);
 
-export function backupArgs(source: BackupSource, step: BackupStep): string[] {
+export function backupArgs(source: FilesSource, step: BackupStep): string[] {
   const args = ["backup", "--json"];
   if (source.oneFileSystem) args.push("--one-file-system");
   if (source.excludeCaches) args.push("--exclude-caches");

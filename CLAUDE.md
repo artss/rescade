@@ -30,7 +30,7 @@ API под `/api`, остальные пути отдают собранный �
 `/api/repos/:name/snapshots[/:id/ls]`, CLI `snapshots` и `ls`, страница репо `pages/Repo.tsx` (состояние и снапшоты, ссылка с имени на `/repos`),
 снапшот деревом `components/SnapshotTree.tsx` (`@headless-tree`, подгрузка каталога при раскрытии, чекбоксы для restore, логика выбора в `selection.ts`); у шага backup поле
 `repo`, схема базы v2 с миграцией в `Store.open`). Бэкенды restic (`src/config/backends.ts`: префикс `path`, опции по бэкенду, конфликты `env`/`options` в парах
-`copy`/`from`; описание в `docs/guide/backends.md`). 345 тестов vitest (проекты `node` и `web`), фейковый restic в `packages/core/test/fake-restic.mjs`, 9 интеграционных с настоящим restic
+`copy`/`from`; описание в `docs/guide/backends.md`). 373 теста vitest (проекты `node` и `web`), фейковый restic в `packages/core/test/fake-restic.mjs`, 9 интеграционных с настоящим restic
 (проверено на 0.19.1), пример в `examples/config`.
 
 Шаги 1–7 из DESIGN.md сделаны. Шаг 8: `Dockerfile`, `.github/workflows/ci.yaml` (тесты, затем образ
@@ -49,7 +49,15 @@ API под `/api`, остальные пути отдают собранный �
 она же вместо Run и под ней ссылка Run from start (`canRerunLast`: шагов последнего запуска у карточки нет, поэтому без `skipped`).
 
 Секция `sets` переименована в `sources` (поле шага backup `set` → `source`, тип `BackupSource` = `FilesSource`),
-у источника необязательное поле `type` (пока только `files`, по умолчанию); на `sets:` и `set:` ошибка с подсказкой.
+у источника необязательное поле `type` (`files` по умолчанию или `postgres`); на `sets:` и `set:` ошибка с подсказкой.
+
+Источники PostgreSQL (в работе, ветка `feat/postgres-sources`, см. DESIGN.md): схема по `type` (`parseSource` в
+`config/schema.ts`, ключи чужого типа называются), реализации типов `packages/core/src/sources/` (`SourceType`: `check`,
+`backup`; реестр `sourceType()`, `checkSources`), `pg.ts` (аргументы и окружение клиентов, версии, разбор ошибок),
+`postgres.ts` (онлайн-проверка; backup ещё не сделан), общий разбор вывода шагов в `run/output.ts`. `--pg-bin-dir` /
+`RESCADE_PG_BIN_DIR` у демона и CLI, проверка источников при старте демона и в `validate --online`. В вебе валидатор
+выбирает вариант схемы по полю с одним значением (`type`). Фейковые `psql`/`pg_dump`/`pg_dumpall` —
+`packages/core/test/fake-pg.mjs` (`helpers/fake-pg.ts`, ссылки в `binDir`).
 
 Перезагрузка конфига без перезапуска: SIGHUP, `POST /api/reload` (200 с `{ at, ok, errors }`, перезагрузки
 по одной), CLI `reload`, пункт Reload config в меню шапки веба (`HeaderMenu` в `Layout.tsx`, там же Sign out; версия демона и ссылка на GitHub в футере).

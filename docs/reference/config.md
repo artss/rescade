@@ -10,7 +10,7 @@ Every key a config file may hold. A key not listed here is an error. The [config
 explains how the pieces fit together; [examples/config](https://github.com/artss/rescade/tree/main/examples/config)
 is a complete example.
 
-A config file has up to four sections: `repos`, `sets`, `cascades` and `notifications`. Each is a mapping
+A config file has up to four sections: `repos`, `sources`, `cascades` and `notifications`. Each is a mapping
 from names to entries; the entries of all files are merged by name, and the same name in two files is an error.
 Names start with a letter or a digit and hold letters, digits, `.`, `_` and `-`.
 
@@ -56,18 +56,35 @@ What retain keeps (restic forget --keep-*); at least one field.
 
 What to back up, by name.
 
-### `sources.<name>`
-
 A backup source.
+
+### `sources.<name>, type: files`
+
+Files and directories on disk; the default type, so `type` may be left out.
 
 | Key | Type | Required | Description |
 | --- | --- | --- | --- |
-| `type` | `files` |  | Kind of source; only files for now, which is the default. |
+| `type` | `files` |  | Kind of source: files (the default) or postgres. |
 | `include` | list of strings | yes | Paths to back up. |
 | `exclude` | list of strings |  | Patterns to leave out (restic --exclude); quote globs such as `**/.cache`. |
 | `tags` | list of strings |  | Tags of the snapshots. |
 | `one-file-system` | boolean |  | Do not cross file system boundaries. |
 | `exclude-caches` | boolean |  | Leave out directories with a CACHEDIR.TAG. |
+
+### `sources.<name>, type: postgres`
+
+A PostgreSQL server reached over the network: each run dumps the databases in plain SQL (pg_dump, or pg_dumpall for `all`) into one snapshot. The password goes to the client programs as `PGPASSWORD`, never as an argument.
+
+| Key | Type | Required | Description |
+| --- | --- | --- | --- |
+| `type` | `postgres` | yes | Kind of source: files (the default) or postgres. |
+| `host` | string | yes | PostgreSQL server to connect to over the network. |
+| `port` | integer or string |  | Port of the server (default 5432). |
+| `user` | string | yes | Login of the dumps. |
+| `password` | string |  | Password of the login; give it as `${VAR}` from the daemon's environment (passed as PGPASSWORD). |
+| `databases` | `all` or list of strings | yes | Databases to dump with pg_dump, or `all` for the whole cluster with pg_dumpall. |
+| `sslmode` | one of `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full` |  | libpq sslmode (PGSSLMODE). |
+| `tags` | list of strings |  | Tags of the snapshots. |
 
 ## cascades
 

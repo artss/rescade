@@ -74,6 +74,35 @@ cascades:
     ]);
   });
 
+  it("checks a source against the schema of its type", () => {
+    expect(
+      problems(`sources:
+  db: { type: postgres, host: h, port: "\${P}", user: u, password: "\${PW}", databases: all, sslmode: require }
+  db2: { type: postgres, host: h, user: u, databases: [a, b] }
+  f: { include: [/x] }
+`),
+    ).toEqual([]);
+    expect(
+      problems(`sources:
+  db: { type: postgres, host: h, user: u, databases: [a], include: [/x] }
+  db3: { type: postgres, host: h, databases: [] }
+  f: { include: [/x], host: h }
+  g: { type: mysql }
+  h: { type: postgres, host: h, user: u, databases: [a], sslmode: maybe, port: 0 }
+  i: { type: postgres, host: h, user: u, databases: everything }
+`),
+    ).toEqual([
+      'include: unknown key "include" (expected: type, host, port, user, password, databases, sslmode, tags)',
+      "[]: must not be empty",
+      'db3: missing required field "user"',
+      'host: unknown key "host" (expected: type, include, exclude, tags, one-file-system, exclude-caches)',
+      "mysql: expected one of: files, postgres",
+      "maybe: expected one of: disable, allow, prefer, require, verify-ca, verify-full",
+      "0: must be at least 1",
+      "everything: expected one of: all",
+    ]);
+  });
+
   it("reports YAML syntax errors", () => {
     expect(validate("repos: [", schema)).toHaveLength(1);
   });
@@ -109,6 +138,7 @@ describe("where the cursor is", () => {
     expect(keys("cascades:\n  c:\n    steps:\n      - |")).toEqual(["name", "backup", "retain", "prune", "check", "copy", "run"]);
     expect(keys("cascades:\n  c:\n    on-busy: |")).toEqual(["wait", "skip"]);
     expect(keys("sources:\n  s:\n    one-file-system: |")).toEqual(["true", "false"]);
+    expect(keys("sources:\n  s:\n    type: |")).toEqual(["files", "postgres"]);
     // names of entries are the user's
     expect(keys("repos:\n  |")).toBeUndefined();
     const { text, pos } = at("repos:\n  a:\n    pa|");

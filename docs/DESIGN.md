@@ -32,10 +32,10 @@ Fastify (+ `@fastify/swagger`: OpenAPI по схемам маршрутов, `@f
 - Неизвестные ключи = ошибка (строгая валидация).
 - `${VAR}`, `${VAR:-default}`, `$$` — подстановка из env в значениях. Секреты только через env демона.
 - Репозитории задаются явным списком (пути и имена могут быть разными).
-- Источники (`sources`, у шага backup поле `source`) — что бэкапить. Поле `type` задаёт вид источника; пока есть
-  только `files` (пути `include`, `exclude` и флаги restic backup), он же по умолчанию, поэтому `type` можно не писать.
-  Задел под другие виды (бэкап баз данных обдумывается). Раньше секция называлась `sets`, а поле шага `set`: на старые
-  ключи загрузчик отвечает ошибкой с подсказкой.
+- Источники (`sources`, у шага backup поле `source`) — что бэкапить. Поле `type` задаёт вид источника: `files`
+  (пути `include`, `exclude` и флаги restic backup, он же по умолчанию, поэтому `type` можно не писать) или `postgres`
+  (см. «Источники PostgreSQL»). Раньше секция называлась `sets`, а поле шага `set`: на старые ключи загрузчик отвечает
+  ошибкой с подсказкой.
 - `retention` лежит в репо. Шаг `retain` = `restic forget` по политике репо, без `--prune`. Шаг `prune` отдельный.
 - `from:` у репо = «создан из этого» (`restic init --from-repo --copy-chunker-params`).
 - Расписание внутри каскада (`schedule`: cron-строка или список), без расписания = только ручной запуск.
@@ -328,6 +328,35 @@ Fastify (+ `@fastify/swagger`: OpenAPI по схемам маршрутов, `@f
   останавливается. CLI: `rescade rerun <run-id> [--detach]`, вывод и коды выхода как у `run`.
 - Веб: кнопка Rerun from failed только на странице запуска, который можно повторить; после нажатия открывается
   новый запуск. У повтора ссылка на исходный запуск и строка о шагах, выполненных в нём.
+
+## Источники PostgreSQL
+
+- Тип источника — реализация `SourceType` (`packages/core/src/sources/`): `check` (онлайн-проверка, необязательна),
+  `backup` (один запуск = один снапшот), позже `restore`. Шаг backup только находит реализацию по `type`; статическая
+  часть (zod-схема) в `config/schema.ts`, загрузчик выбирает схему по `type` (`parseSource`), ключи чужого типа
+  называет («"include" is only for files sources»). Будущие `sqlite`, `redis` — так же. `verify` не делаем.
+- Конфиг: `host`, `user`, `databases` (список имён или `"all"`) обязательны; `port` (5432), `password`, `sslmode`
+  (значения libpq), `tags`. Имя базы без `=` и без `postgres(ql)://`: `--dbname` прочитал бы его как строку
+  подключения. Теги `source:*` и `type:*` у источников и шагов запрещены: их ставит rescade.
+- Только по сети, клиентом из образа (`psql`, `pg_dump`, `pg_dumpall`; каталог `--pg-bin-dir` / `RESCADE_PG_BIN_DIR`,
+  иначе `PATH`), `docker exec` не делаем. Пароль только в `PGPASSWORD` окружения процесса, всегда `--no-password`.
+  Окружение — окружение демона без переменных, выбирающих подключение (`PGHOST`, `PGUSER`, `PGPASSWORD`, `PGSERVICE`
+  и т. п.), остальные `PG*` (`PGSSLROOTCERT`) проходят; `PGCONNECT_TIMEOUT` по умолчанию 10, `PGAPPNAME=rescade`.
+- Онлайн-проверка: версия `pg_dump --version` (`pg_dumpall` для `all`) и один `psql` к первой базе (`postgres` для `all`):
+  `server_version_num`, суперпользователь ли (для `all` нет = предупреждение), список баз. Сервер новее клиента = ошибка
+  «server 19, bundled pg_dump 18, update the image». Ошибка подключения из списка «неверный логин/базы нет/pg_hba» =
+  `error`, остальное (отказ, нет хоста, таймаут, сервер стартует) = `unreachable`, как у репо. При старте демона после
+  прогрева репо: `error` останавливает сервис, `unreachable` = предупреждение. `rescade validate` в сеть не ходит,
+  проверка по `--online` (несовместим с `--allow-missing-env`), проблемы с позицией источника в конфиге.
+- Дальше (план, ещё не сделано): backup — одна база стримом `restic backup --stdin-from-command
+  --stdin-filename <source>/<db>.sql -- pg_dump …` (путь в имени требует restic 0.19), `all` через
+  `pg_dumpall --clean --if-exists` в `<source>/all.sql`, несколько баз дампами в `<dataDir>/staging/<source>/` и одним
+  `restic backup` относительного пути из `staging`; plain SQL без сжатия, `--clean --if-exists`. Теги `source:<name>`,
+  `type:<type>` у всех типов. Провал pg_dump = `failed` (restic при этом выходит с 130). `retain`: по каждому тегу
+  `source:X` `forget --tag source:X --group-by host`, снапшоты без тега — как раньше (`host,paths`), через `--dry-run
+  --json` и удаление только нетегированных. Restore: `rescade restore <repo> <id|latest> [path...] [--source]
+  [--to-source <name> --yes [--allow-non-empty]]` через демон; без `--to-source` в каталог восстановления; `--to-source` только с флагом демона
+  `--restore-to-source` / `RESCADE_RESTORE_TO_SOURCE=1` (иначе 409); снапшот без тега `type:` считается `files`.
 
 ## Документация
 

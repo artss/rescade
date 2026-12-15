@@ -69,6 +69,15 @@ describe("daemon settings", () => {
     );
   });
 
+  it("takes the directory of the PostgreSQL client programs, PATH without it", async () => {
+    const env = { RESCADE_TOKEN: "t" };
+    expect(await readSettings([], env, () => {})).not.toHaveProperty("pgBinDir");
+    expect(await readSettings([], { ...env, RESCADE_PG_BIN_DIR: "/usr/libexec/postgresql19" }, () => {})).toMatchObject({
+      pgBinDir: "/usr/libexec/postgresql19",
+    });
+    expect(await readSettings(["--pg-bin-dir", "/opt/pg"], { ...env, RESCADE_PG_BIN_DIR: "/x" }, () => {})).toMatchObject({ pgBinDir: "/opt/pg" });
+  });
+
   it("reads the retention periods, 0 meaning no limit", async () => {
     const s = await readSettings([], { RESCADE_TOKEN: "t", RESCADE_HISTORY_RETENTION: "0", RESCADE_LOG_RETENTION: "12h" }, () => {});
     expect(s).toMatchObject({ historyRetentionMs: undefined, logRetentionMs: 12 * 3_600_000 });

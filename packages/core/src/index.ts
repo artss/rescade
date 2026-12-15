@@ -42,6 +42,8 @@ export type {
 } from "./store/store.js";
 export { readTokenFile } from "./token.js";
 export type { TokenFile } from "./token.js";
+export { checkSources } from "./sources/index.js";
+export type { SourceCheck, SourcesCheckResult, SourceTools } from "./sources/index.js";
 export { warmUp } from "./restic/warmup.js";
 export type { WarmUpResult } from "./restic/warmup.js";
 export { ensureRepo } from "./restic/ensure.js";

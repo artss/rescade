@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { duration, envMap, parseDuration, ref } from "./schema.js";
+import { duration, envMap, parseDuration, ref, tagList } from "./schema.js";
 import { fromZod, isPlainObject, type Issue, type Path } from "./issues.js";
 import { DEFAULT_RUN_TIMEOUT_MS, type Step } from "./types.js";
 
@@ -10,9 +10,8 @@ function isAction(key: string): key is Action {
   return (ACTIONS as readonly string[]).includes(key);
 }
 
-const stringList = z.array(z.string().min(1));
 
-export const BackupBody = z.strictObject({ source: ref, repo: ref, tags: stringList.optional() });
+export const BackupBody = z.strictObject({ source: ref, repo: ref, tags: tagList.optional() });
 export const RetainBody = z.strictObject({ repo: ref });
 export const PruneBody = z.strictObject({ repo: ref, "max-unused": z.string().min(1).optional() });
 export const CheckBody = z.strictObject({ repo: ref, "read-data-subset": z.string().min(1).optional() });

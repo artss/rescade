@@ -97,6 +97,7 @@ sources:
     tags: [docs, srv]
     one-file-system: true
     exclude-caches: true
+  db: { type: postgres, host: db.local, user: app, password: hunter3, databases: [app, wiki], tags: [pg] }
 cascades:
   daily:
     group: nightly
@@ -117,6 +118,7 @@ cascades:
       - prune: { repo: a, max-unused: 5% }
       - check: { repo: a, read-data-subset: 1/10 }
       - copy: { from: a, to: b }
+      - backup: { source: db, repo: a }
 notifications:
   ops: { url: "telegram://1:x@telegram?chats=1" }
   broken: { url: "telegram://1:x@telegram?chats=nowhere" }
@@ -276,19 +278,38 @@ describe("response schemas", () => {
         label: "backup docs -> b",
         name: null,
         source: "docs",
+        sourceType: "files",
         repo: "b",
         include: ["/srv/docs", "/srv/wiki"],
         exclude: ["**/.cache"],
         tags: ["docs", "srv", "nightly"],
         oneFileSystem: true,
         excludeCaches: true,
+        server: null,
+        databases: null,
       },
       { type: "retain", label: "retain a", name: null, repo: "a", retention: { daily: 7, within: "1m" } },
       { type: "prune", label: "prune a", name: null, repo: "a", maxUnused: "5%" },
       { type: "check", label: "check a", name: null, repo: "a", readDataSubset: "1/10" },
       { type: "copy", label: "copy a -> b", name: null, from: "a", to: "b" },
+      {
+        type: "backup",
+        label: "backup db -> a",
+        name: null,
+        source: "db",
+        sourceType: "postgres",
+        repo: "a",
+        include: [],
+        exclude: [],
+        tags: ["pg"],
+        oneFileSystem: false,
+        excludeCaches: false,
+        server: "app@db.local:5432",
+        databases: ["app", "wiki"],
+      },
     ]);
     expect(JSON.stringify(full)).not.toContain("hunter2");
+    expect(JSON.stringify(full)).not.toContain("hunter3");
   });
 });
 

@@ -6,6 +6,7 @@ import type { FastifyInstance } from "fastify";
 import type { Logger } from "pino";
 import {
   checkResticVersion,
+  checkSources,
   formatDiagnostic,
   loadConfig,
   Runner,
@@ -15,6 +16,7 @@ import {
   type Config,
   type Diagnostic,
   type RunnerEvent,
+  type SourceTools,
 } from "@rescade/core";
 import { configDiagnostic, ConfigFiles } from "./configfiles.js";
 import { Notifier } from "./notify.js";
@@ -138,8 +140,26 @@ export async function startDaemon(settings: Settings, logger: Logger, options: D
       throw new StartupError("some repos cannot be used");
     }
 
+    const tools: SourceTools = settings.pgBinDir === undefined ? {} : { pgBinDir: settings.pgBinDir };
+    const sources = await checkSources(config, {
+      tools,
+      env: options.env,
+      killGraceMs: options.killGraceMs,
+      ...(settings.repoCheckTimeoutMs === undefined ? {} : { timeoutMs: settings.repoCheckTimeoutMs }),
+    });
+    for (const [source, r] of sources.results) {
+      if (r.ok) logger.info({ source, ...(r.info === undefined ? {} : { server: r.info }) }, "source is ready");
+    }
+    for (const w of sources.warnings) logger.warn(w);
+    for (const u of sources.unreachable) logger.warn(u);
+    if (sources.fatal.length > 0) {
+      for (const f of sources.fatal) logger.error(f);
+      throw new StartupError("some sources cannot be backed up");
+    }
+
     const runner = new Runner(config, {
       restic: settings.restic,
+      tools,
       env: options.env,
       killGraceMs: options.killGraceMs,
       repoCheckTimeoutMs: settings.repoCheckTimeoutMs,

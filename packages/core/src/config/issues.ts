@@ -45,7 +45,7 @@ export function fromZod(error: z.ZodError, base: Path, body: unknown): Issue[] {
 
     const value = getAt(body, issue.path);
     const last = rel[rel.length - 1];
-    if (value === undefined && issue.code === "invalid_type" && last !== undefined) {
+    if (value === undefined && (issue.code === "invalid_type" || issue.code === "invalid_union") && last !== undefined) {
       out.push({ path: full, message: `missing required field "${String(last)}"` });
       continue;
     }

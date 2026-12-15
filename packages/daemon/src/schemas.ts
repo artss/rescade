@@ -130,6 +130,12 @@ const CascadeStep = {
     label: { type: "string", description: "`name`, or a summary of the step" },
     name: { type: ["string", "null"] },
     source: { type: "string", description: "backup" },
+    sourceType: { type: "string", enum: ["files", "postgres"], description: "backup: the type of the source" },
+    server: { type: ["string", "null"], description: "backup of a postgres source: user@host:port" },
+    databases: {
+      anyOf: [strings, { type: "string", const: "all" }, { type: "null" }],
+      description: 'backup of a postgres source: the databases, or "all" for the whole cluster',
+    },
     repo: { type: "string", description: "backup, retain, prune, check" },
     include: { ...strings, description: "backup: paths of the source" },
     exclude: { ...strings, description: "backup: exclude patterns of the source" },
