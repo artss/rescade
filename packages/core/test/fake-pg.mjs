@@ -13,9 +13,16 @@
 //   FAKE_PG_PASSWORD=x                the password the server wants (default: any)
 //   FAKE_PG_DOWN=1                    the server refuses connections
 //   FAKE_PG_HANG=<program>            hang in <program> until signalled; SIGTERM exits with 143
+//                                     ("load": only psql loading a dump)
 //   FAKE_PG_DUMP_FAIL=<db>            pg_dump of <db> fails (exit 1) after writing part of the dump
+//   FAKE_PG_RELATIONS=app=3,wiki=0    tables and the like in a database (default 0)
+//   FAKE_PG_LOAD_FAIL=<db>            loading a dump into <db> fails with an ERROR (exit 3 with ON_ERROR_STOP)
+//   FAKE_PG_CLUSTER_ERROR=1           loading the cluster gives one more ERROR than the expected two
 //
-// pg_dump writes "-- dump of <db> at <host>" and a line per switch it got; pg_dumpall "-- dump of the cluster".
+// pg_dump writes "-- dump of <db> at <host>", "SET transaction_timeout = 0;", a line per switch it got and
+// "SELECT 1;"; pg_dumpall "-- dump of the cluster at <host>" and the same.
+// psql without --command reads a dump from stdin and appends it to loaded/<db>.sql; a server before 17
+// (FAKE_PG_SERVER_VERSION_NUM) refuses SET transaction_timeout, as a real one does.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -51,7 +58,8 @@ if (args[0] === "--version") {
   process.exit(0);
 }
 
-if (env.FAKE_PG_HANG === program) {
+const loading = program === "psql" && !args.includes("--command");
+if (env.FAKE_PG_HANG === program || (env.FAKE_PG_HANG === "load" && loading)) {
   process.on("SIGTERM", () => {
     fs.writeFileSync(path.join(state, "sigterm"), program);
     process.exit(143);
@@ -83,6 +91,7 @@ function databases() {
 
 function psql() {
   const commands = args.flatMap((a, i) => (args[i - 1] === "--command" ? [a] : []));
+  if (commands.length === 0) return load();
   for (const sql of commands) {
     if (sql.includes("server_version_num")) {
       const num = env.FAKE_PG_SERVER_VERSION_NUM ?? "180001";
@@ -90,6 +99,9 @@ function psql() {
       process.stdout.write(`${num}|${major}.1 (fake)|${env.FAKE_PG_SUPERUSER ?? "t"}\n`);
     } else if (sql.includes("pg_database")) {
       process.stdout.write(databases().map((d) => d + "\n").join(""));
+    } else if (sql.includes("pg_class")) {
+      const counts = Object.fromEntries((env.FAKE_PG_RELATIONS ?? "").split(",").filter(Boolean).map((p) => p.split("=")));
+      process.stdout.write(`${counts[option("dbname")] ?? 0}\n`);
     } else {
       fail(3, `psql: ERROR: the fake does not know: ${sql}`);
     }
@@ -97,10 +109,37 @@ function psql() {
   process.exit(0);
 }
 
+function load() {
+  const db = option("dbname");
+  const user = option("username") ?? "postgres";
+  const stop = args.includes("--set=ON_ERROR_STOP=1");
+  const chunks = [];
+  process.stdin.on("data", (c) => chunks.push(c));
+  process.stdin.on("end", () => {
+    const text = Buffer.concat(chunks).toString("utf8");
+    fs.mkdirSync(path.join(state, "loaded"), { recursive: true });
+    const errors = [];
+    if (Number(env.FAKE_PG_SERVER_VERSION_NUM ?? "180001") < 170000 && text.includes("SET transaction_timeout")) {
+      errors.push('unrecognized configuration parameter "transaction_timeout"');
+    }
+    if (env.FAKE_PG_LOAD_FAIL === db) errors.push('relation "items" already exists');
+    if (text.startsWith("-- dump of the cluster")) {
+      errors.push("current user cannot be dropped", `role "${user}" already exists`);
+      if (env.FAKE_PG_CLUSTER_ERROR === "1") errors.push('database "app" is being accessed by other users');
+    }
+    for (const [i, e] of errors.entries()) {
+      process.stderr.write(`psql:<stdin>:${i + 2}: ERROR:  ${e}\n`);
+      if (stop) process.exit(3);
+    }
+    fs.appendFileSync(path.join(state, "loaded", `${db}.sql`), text);
+    process.exit(0);
+  });
+}
+
 function dump() {
   const host = option("host");
   const db = option("dbname");
-  const lines = [program === "pg_dumpall" ? `-- dump of the cluster at ${host}` : `-- dump of ${db} at ${host}`];
+  const lines = [program === "pg_dumpall" ? `-- dump of the cluster at ${host}` : `-- dump of ${db} at ${host}`, "SET transaction_timeout = 0;"];
   for (const a of args) if (a === "--clean" || a === "--if-exists" || a.startsWith("--format=")) lines.push(`-- ${a}`);
   lines.push("SELECT 1;");
   const text = lines.map((l) => l + "\n").join("");

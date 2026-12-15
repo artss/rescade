@@ -1,3 +1,5 @@
+import { Transform } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 import path from "node:path";
 import type { PostgresSource } from "../config/types.js";
 import type { SourceTools } from "./types.js";
@@ -152,3 +154,63 @@ export function pgDumpallArgs(source: PostgresSource): string[] {
 
 /** Where a dump is in the snapshot of a source: `<source>/<database>.sql`, `<source>/all.sql` for the cluster. */
 export const dumpPath = (source: string, database: string | "all"): string => `${source}/${database}.sql`;
+
+/**
+ * psql loading a dump from stdin. One database: all or nothing (`--single-transaction`, stop at the first error).
+ * The whole cluster cannot be one transaction (CREATE DATABASE) and always has errors (it drops and creates the
+ * login it runs as), so it goes on past them. Query results (`set_config` in every dump) go nowhere; errors and
+ * notices come on stderr.
+ */
+export function psqlLoadArgs(source: PostgresSource, database: string, cluster: boolean): string[] {
+  return [
+    "--no-psqlrc",
+    "--quiet",
+    "--output=/dev/null",
+    ...(cluster ? [] : ["--set=ON_ERROR_STOP=1", "--single-transaction"]),
+    ...pgConnectionArgs(source, database),
+  ];
+}
+
+/** Tables, views, sequences and the like outside the system schemas: whether a database holds anything. */
+export const RELATIONS_SQL =
+  "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
+  "WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_(toast|temp)' " +
+  "AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')";
+
+/** psql running one query in `database`, answering bare values. */
+export function psqlQueryArgs(source: PostgresSource, database: string, sql: string): string[] {
+  return [
+    "--no-psqlrc",
+    "--no-align",
+    "--tuples-only",
+    "--set=ON_ERROR_STOP=1",
+    ...pgConnectionArgs(source, database),
+    "--command",
+    sql,
+  ];
+}
+
+/** pg_dump 17+ sets this at the top of every dump; servers before 17 do not know it. */
+export const TRANSACTION_TIMEOUT_LINE = "SET transaction_timeout = 0;";
+/** The first server version that knows transaction_timeout, and that takes LOCALE_PROVIDER in CREATE DATABASE. */
+export const PG_TRANSACTION_TIMEOUT = 17;
+export const PG_LOCALE_PROVIDER = 15;
+
+/** A stream that passes text through without the lines `drop` matches. */
+export function dropLines(drop: (line: string) => boolean): Transform {
+  let rest = "";
+  // a chunk may end inside a character
+  const decoder = new StringDecoder("utf8");
+  const keep = (lines: string[]) => lines.filter((l) => !drop(l)).map((l) => `${l}\n`).join("");
+  return new Transform({
+    transform(chunk: Buffer, _enc, done) {
+      const lines = (rest + decoder.write(chunk)).split("\n");
+      rest = lines.pop()!;
+      done(null, keep(lines));
+    },
+    flush(done) {
+      rest += decoder.end();
+      done(null, rest === "" || drop(rest) ? "" : rest);
+    },
+  });
+}

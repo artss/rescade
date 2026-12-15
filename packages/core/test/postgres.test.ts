@@ -220,7 +220,7 @@ describe("backup", () => {
     expect(snapshots).toHaveLength(1);
     expect(snapshots[0]).toMatchObject({ paths: ["/db/app.sql"], tags: ["source:db", "type:postgres", "nightly"] });
     expect(restic.readContents("/r/a", snapshots[0]!.id)).toEqual({
-      "/db/app.sql": "-- dump of app at db.local\n-- --format=plain\n-- --clean\n-- --if-exists\nSELECT 1;\n",
+      "/db/app.sql": "-- dump of app at db.local\nSET transaction_timeout = 0;\n-- --format=plain\n-- --clean\n-- --if-exists\nSELECT 1;\n",
     });
     expect(backupCalls()[0]!.args).toEqual([
       "--json", "--stdin-from-command", "--stdin-filename", "db/app.sql",
@@ -238,7 +238,7 @@ describe("backup", () => {
     const { result, snapshots } = await backup(pg({ databases: "all", user: "postgres" }));
     expect(result.status).toBe("success");
     expect(snapshots[0]).toMatchObject({ paths: ["/db/all.sql"] });
-    expect(restic.readContents("/r/a", snapshots[0]!.id)?.["/db/all.sql"]).toMatch(/^-- dump of the cluster at db\.local\n-- --clean\n-- --if-exists\n/);
+    expect(restic.readContents("/r/a", snapshots[0]!.id)?.["/db/all.sql"]).toMatch(/^-- dump of the cluster at db\.local\nSET transaction_timeout = 0;\n-- --clean\n-- --if-exists\n/);
     expect(dumpCalls().map((c) => c.program)).toEqual(["pg_dumpall"]);
     expect(backupCalls()[0]!.args).toContain(path.join(fakePg.binDir, "pg_dumpall"));
   });

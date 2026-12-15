@@ -26,7 +26,7 @@ export default defineConfig({
           { text: "restic backends", link: "/guide/backends" },
           { text: "PostgreSQL databases", link: "/guide/postgres" },
           { text: "How runs behave", link: "/guide/runs" },
-          { text: "Restoring files", link: "/guide/restore" },
+          { text: "Restoring", link: "/guide/restore" },
           { text: "Notifications", link: "/guide/notifications" },
           { text: "Web interface", link: "/guide/web-ui" },
           { text: "Homepage widget", link: "/guide/homepage" },

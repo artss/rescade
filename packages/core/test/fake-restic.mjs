@@ -11,7 +11,7 @@
 //   sigterm                     created when a hanging call receives SIGTERM
 //
 // Switches (environment):
-//   FAKE_RESTIC_EXIT_<CMD>=n     fail <CMD> (BACKUP, INIT, CAT, COPY, CHECK, FORGET, PRUNE, LIST, SNAPSHOTS, LS, RESTORE)
+//   FAKE_RESTIC_EXIT_<CMD>=n     fail <CMD> (BACKUP, INIT, CAT, COPY, CHECK, FORGET, PRUNE, LIST, SNAPSHOTS, LS, RESTORE, DUMP)
 //                                with exit code n;
 //                                backup still prints its summary, as real restic does for code 3
 //   FAKE_RESTIC_UNREACHABLE=a,b  repository paths that fail like an unreachable host (exit 1)
@@ -19,6 +19,7 @@
 //   FAKE_RESTIC_HANG=<cmd>       hang in <cmd> until signalled; SIGTERM exits with 130
 //   FAKE_RESTIC_IGNORE_TERM=1    ignore SIGTERM while hanging (only SIGKILL helps)
 //   FAKE_RESTIC_VERSION=x.y.z    version `restic version` reports (default 0.18.0)
+//   FAKE_RESTIC_DUMP_CUT=1       dump writes half of the file, then fails (exit 1)
 //
 // backup --stdin-from-command runs the command (stderr passed on as "subprocess <command as given>: ...") and fails like restic
 // 0.19 when it does: no snapshot, exit code 130. Relative paths are stored as /<path>, as restic does. The files
@@ -266,6 +267,21 @@ function run() {
         }
       }
       console.log(JSON.stringify({ message_type: "summary", total_files: wanted.length, files_restored: wanted.length, bytes_restored: bytes }));
+      return;
+    }
+    case "dump": {
+      // what a backup saw of the file (only backups of relative paths and of stdin keep contents)
+      const [id, file] = args.slice(args.indexOf("--") + 1);
+      const data = readSnapshots();
+      const snap = data.snapshots.find((s) => s.id.startsWith(id)) ?? fatal(1, `no matching ID found for prefix "${id}"`);
+      const text = data.contents?.[snap.id]?.[file];
+      if (text === undefined) fatal(1, `path "${file}" not found in snapshot`);
+      if (env.FAKE_RESTIC_DUMP_CUT === "1") {
+        // half of it, then a failure (a repo that breaks while reading)
+        process.stdout.write(text.slice(0, Math.floor(text.length / 2)), () => fatal(1, "Fatal: load(<data/0123abcd>): unexpected EOF"));
+        return;
+      }
+      process.stdout.write(text);
       return;
     }
     case "list": {

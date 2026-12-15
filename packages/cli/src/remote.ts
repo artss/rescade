@@ -102,16 +102,16 @@ export async function restoreRemote(
   client: ApiClient,
   repo: string,
   snapshot: string,
-  paths: string[],
+  request: { paths: string[]; source?: string; toSource?: string; allowNonEmpty?: boolean },
   detach: boolean,
   json: boolean,
 ): Promise<number> {
   const start = () =>
-    client.post<RunRecord>(`/repos/${encodeURIComponent(repo)}/snapshots/${encodeURIComponent(snapshot)}/restore`, { paths });
+    client.post<RunRecord>(`/repos/${encodeURIComponent(repo)}/snapshots/${encodeURIComponent(snapshot)}/restore`, request);
   if (detach) {
     const run = await start();
     if (json) print(run);
-    else console.log(`run ${run.id} started: restoring into ${run.restore?.target ?? "?"}`);
+    else console.log(`run ${run.id} started: restoring ${run.restore?.snapshot.slice(0, 8) ?? "?"} into ${restoreTarget(run)}`);
     return 0;
   }
   // a restore run has no cascade to filter by; events of other runs are dropped by run id
@@ -120,7 +120,7 @@ export async function restoreRemote(
     start,
     tag: () => "[1/1]",
     json,
-    done: (last, took) => `restore into ${last.restore?.target ?? "?"}: ${last.status}${took}`,
+    done: (last, took) => `restore into ${restoreTarget(last)}: ${last.status}${took}`,
   });
 }
 
@@ -194,10 +194,17 @@ async function follow(
   return exitCode(last.status);
 }
 
+/** `/restore/c8b33f97`, or `source "db" (app@db:5432)` for a restore into a source. */
+function restoreTarget(run: RunRecord): string {
+  const r = run.restore;
+  if (r === undefined) return "?";
+  return r.toSource === undefined ? r.target : `source "${r.toSource}" (${r.target})`;
+}
+
 /** `of "daily"` for a cascade run, `(restore of c8b33f97 from "local" into /restore/c8b33f97)` for a restore. */
 function runSubject(run: RunRecord): string {
   const r = run.restore;
-  if (r) return `(restore of ${r.snapshot.slice(0, 8)} from "${r.repo}" into ${r.target})`;
+  if (r) return `(restore of ${r.snapshot.slice(0, 8)} from "${r.repo}" into ${restoreTarget(run)})`;
   const rerun = run.rerunOf === undefined ? "" : ` (rerun of run ${run.rerunOf} from step ${(run.fromStep ?? 0) + 1})`;
   return `of "${run.cascade ?? ""}"${rerun}`;
 }

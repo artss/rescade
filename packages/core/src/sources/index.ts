@@ -1,11 +1,13 @@
 import type { BackupSource, Config, SourceKind } from "../config/types.js";
 import { filesSource } from "./files.js";
 import { postgresSource } from "./postgres.js";
+import { restorePostgres } from "./postgres-restore.js";
 import type { SourceCheck, SourceCheckContext, SourceType } from "./types.js";
 
 type Registry = { [K in SourceKind]: SourceType<Extract<BackupSource, { type: K }>> };
 
-const TYPES: Registry = { files: filesSource, postgres: postgresSource };
+// restore lives in a module of its own (it uses the check of postgres.ts)
+const TYPES: Registry = { files: filesSource, postgres: { ...postgresSource, restore: restorePostgres } };
 
 /** The implementation of a source's type. */
 export function sourceType<S extends BackupSource>(source: S): SourceType<S> {

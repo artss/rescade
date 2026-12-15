@@ -1,5 +1,6 @@
 import type { BackupSource, BackupStep } from "../config/types.js";
 import type { ResticContext } from "../restic/restic.js";
+import type { Snapshot } from "../restic/snapshots.js";
 import type { Outcome, StepLog } from "../run/output.js";
 
 /** Programs and places the source types need besides restic; set by the daemon or the CLI. */
@@ -47,4 +48,22 @@ export interface SourceType<S extends BackupSource> {
   check?(ctx: SourceCheckContext<S>): Promise<SourceCheck>;
   /** One backup = one restic snapshot. */
   backup(ctx: SourceBackupContext<S>): Promise<Outcome>;
+  /** Puts a snapshot back where the source is (files on disk, databases on the server). */
+  restore?(ctx: SourceRestoreContext<S>): Promise<Outcome>;
+}
+
+export interface SourceRestoreContext<S extends BackupSource> {
+  /** The source restored into; the snapshot may be of another source of the same type. */
+  name: string;
+  source: S;
+  repo: string;
+  snapshot: Snapshot;
+  /** Absolute paths in the snapshot to restore; empty = all of it. */
+  paths: string[];
+  /** Without it, a target that holds anything is refused. */
+  allowNonEmpty: boolean;
+  /** The repo is ensured and its mutex held. */
+  restic: ResticContext;
+  tools: SourceTools;
+  log: StepLog;
 }

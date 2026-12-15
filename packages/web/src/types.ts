@@ -87,6 +87,8 @@ export interface DaemonStatus {
   };
   /** Where snapshots are restored (`<restoreDir>/<short id>`); absent = restore is off. */
   restoreDir?: string;
+  /** Whether a restore may go into a source (`--restore-to-source`); the web UI restores only into the directory. */
+  restoreToSource: boolean;
 }
 
 /** `GET /api/config/files`; `directory: false` = a single file, which can only be edited. */

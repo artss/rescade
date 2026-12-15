@@ -33,6 +33,8 @@ beforeEach(async () => {
 repos:
   a: { path: /r/a, password: pw-a, retention: { daily: 7 } }
   b: { path: /r/b, password: pw-b }
+sources:
+  s: { include: [${path.join(fake.dir, "src")}] }
 cascades:
   daily:
     schedule: "0 3 * * *"
@@ -47,6 +49,7 @@ cascades:
   daemon = await startDaemon(
     {
       restoreDir: path.join(fake.dir, "restore"),
+      restoreToSource: true,
       host: "127.0.0.1",
       port: 0,
       configDir: configFile,
@@ -257,7 +260,7 @@ describe("the CLI through the daemon", () => {
     expect(runs.stdout).toMatch(/\n\d+ +restore +manual +success /);
 
     const detached = await cli(["restore", "a", "dddddddd", "--detach"]);
-    expect(detached.stdout).toMatch(new RegExp(String.raw`^run \d+ started: restoring into ${target}\n$`));
+    expect(detached.stdout).toMatch(new RegExp(String.raw`^run \d+ started: restoring dddddddd into ${target}\n$`));
 
     const missing = await cli(["restore", "a", "dddddddd", "/host/nope"]);
     expect(missing.code).toBe(1);
@@ -268,6 +271,53 @@ describe("the CLI through the daemon", () => {
     );
     expect((await cli(["restore", "a"])).code).toBe(2);
     expect((await cli(["restore", "nope", "dddddddd"])).stderr).toBe('rescade: unknown repo "nope"\n');
+  });
+
+  it("restores the latest snapshot of a source, into the restore directory or back into the source", async () => {
+    const src = path.join(fake.dir, "src");
+    const old = "e".repeat(64);
+    const id = "f".repeat(64);
+    const nodes = [
+      { name: "src", type: "dir", path: src },
+      { name: "a.txt", type: "file", path: `${src}/a.txt` },
+    ];
+    const tags = ["source:s", "type:files"];
+    fake.writeSnapshots(
+      "/r/a",
+      [
+        { time: "2026-11-01T10:00:00Z", paths: [src], tags, id: old, short_id: old.slice(0, 8) },
+        { time: "2026-11-02T10:00:00Z", paths: [src], tags, id, short_id: id.slice(0, 8) },
+        { time: "2026-11-03T10:00:00Z", paths: ["/other"], tags: ["source:other", "type:files"], id: "a".repeat(64), short_id: "aaaaaaaa" },
+      ],
+      { [id]: nodes, [old]: nodes },
+    );
+
+    const several = await cli(["restore", "a", "latest"]);
+    expect(several).toMatchObject({ code: 1, stderr: 'rescade: repo "a" has snapshots of several sources (other, s): name one (--source)\n' });
+    const toDir = await cli(["restore", "a", "latest", "--source", "s"]);
+    expect(toDir.code).toBe(0);
+    expect(toDir.stdout).toContain(`into ${path.join(fake.dir, "restore", "ffffffff")})`);
+
+    expect(await cli(["restore", "a", "latest", "--to-source", "s"])).toMatchObject({
+      code: 2,
+      stderr: 'rescade: restoring into source "s" overwrites its files or databases; add --yes if that is what you want\n',
+    });
+    expect((await cli(["restore", "a", "latest", "--yes"])).code).toBe(2);
+
+    const back = await cli(["restore", "a", "latest", "--to-source", "s", "--yes"]);
+    // rescade's own lines go to stderr
+    expect(back).toMatchObject({ code: 0, stderr: `    rescade: restoring ${src} of snapshot ffffffff into place\n` });
+    const lines = back.stdout.trim().split("\n");
+    expect(lines[0]).toMatch(/^run \d+ \(restore of ffffffff from "a" into source "s" \(\/\)\) started$/);
+    expect(lines).toContain("==> [1/1] restore ffffffff from a -> source s");
+    expect(lines.at(-1)).toMatch(/^restore into source "s" \(\/\): success in /);
+    expect(readFileSync(`${src}/a.txt`, "utf8")).toBe(`${src}/a.txt`);
+
+    // now it holds something
+    const again = await cli(["restore", "a", "latest", "--to-source", "s", "--yes"]);
+    expect(again.code).toBe(1);
+    expect(again.stdout).toContain(`${src} not empty: restoring overwrites what is there (allow it with --allow-non-empty)`);
+    expect((await cli(["restore", "a", "eeeeeeee", "--to-source", "s", "--yes", "--allow-non-empty"])).code).toBe(0);
   });
 
   it("cancels the followed run on Ctrl+C", async () => {

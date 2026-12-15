@@ -1,9 +1,11 @@
 import path from "node:path";
-import type { Config, RunStep, Step } from "../config/types.js";
+import type { BackupSource, Config, RunStep, Step } from "../config/types.js";
 import { ensureRepo, type EnsureMemo } from "../restic/ensure.js";
 import { runProcess } from "../restic/process.js";
 import { checkArgs, copyArgs, execRestic, pruneArgs, restoreArgs, type ResticContext } from "../restic/restic.js";
+import { resolveSnapshot, snapshotKind, snapshotSource } from "../restic/snapshots.js";
 import { retain } from "./retain.js";
+import { resticRestore } from "./restore.js";
 import { sourceType, type SourceTools } from "../sources/index.js";
 import {
   fromProcess,
@@ -13,6 +15,7 @@ import {
   restoreSummary,
   type LogStream,
   type Outcome,
+  type StepLog,
   type StepStatus,
 } from "./output.js";
 import type { LockResult } from "./locks.js";
@@ -29,8 +32,12 @@ export interface RestoreStep {
   snapshot: string;
   /** Absolute paths to restore; empty = the whole snapshot. */
   paths: string[];
-  /** The directory restic restores into. */
+  /** The directory restic restores into; for a restore into a source, where that source is (see sourceTarget). */
   target: string;
+  /** Restores into this source instead of a directory: its files back in place, its databases on its server. */
+  toSource?: string;
+  /** Lets a restore into a source overwrite files or databases that hold something. */
+  allowNonEmpty?: boolean;
 }
 
 export type StepType = Step["type"] | "restore";
@@ -41,6 +48,9 @@ export interface RestoreRequest {
   snapshot: string;
   /** Absolute paths; empty or absent = the whole snapshot. */
   paths?: string[];
+  /** Into this source (its type must be the snapshot's), not the restore directory. */
+  toSource?: string;
+  allowNonEmpty?: boolean;
 }
 
 export interface StepResult {
@@ -115,7 +125,8 @@ export function stepRepos(step: Step | RestoreStep): string[] {
 export function describeStep(step: Step | RestoreStep): string {
   if (step.type === "restore") {
     const what = step.paths.length === 0 ? "" : ` (${step.paths.length === 1 ? step.paths[0] : `${step.paths.length} paths`})`;
-    return `restore ${step.snapshot.slice(0, 8)}${what} from ${step.repo} -> ${step.target}`;
+    const into = step.toSource === undefined ? step.target : `source ${step.toSource}`;
+    return `restore ${step.snapshot.slice(0, 8)}${what} from ${step.repo} -> ${into}`;
   }
   if (step.name !== undefined) return step.name;
   switch (step.type) {
@@ -148,15 +159,33 @@ export const MAX_RESTORE_PATHS = 1000;
 /** Where a snapshot is restored: `<restoreDir>/<short id>`, with the snapshot's full paths below it. */
 export const restoreTarget = (restoreDir: string, snapshot: string): string => path.join(restoreDir, snapshot.slice(0, 8));
 
-/** The step a restore request becomes. Paths are normalized; "/" among them means the whole snapshot. */
-export function restoreStep(request: RestoreRequest, restoreDir: string): RestoreStep {
+/** Where a restore into a source goes: `/` for files (their own paths), `user@host:port` for a database server. */
+export function sourceTarget(source: BackupSource): string {
+  return source.type === "files" ? "/" : `${source.user}@${source.host}:${source.port}`;
+}
+
+/**
+ * The step a restore request becomes. Paths are normalized; "/" among them means the whole snapshot. A restore
+ * into a source needs the config (to say where it goes), one into a directory the restore directory.
+ */
+export function restoreStep(request: RestoreRequest, where: { restoreDir?: string; config?: Config }): RestoreStep {
   const paths = [...new Set((request.paths ?? []).map((p) => path.posix.normalize(p).replace(/(.)\/$/, "$1")))];
+  let target: string;
+  if (request.toSource !== undefined) {
+    const source = where.config?.sources[request.toSource];
+    if (!source) throw new Error(`unknown source "${request.toSource}"`);
+    target = sourceTarget(source);
+  } else {
+    if (where.restoreDir === undefined) throw new Error("restore is not enabled: no restore directory is set");
+    target = restoreTarget(where.restoreDir, request.snapshot);
+  }
   return {
     type: "restore",
     repo: request.repo,
     snapshot: request.snapshot,
     paths: paths.includes("/") ? [] : paths,
-    target: restoreTarget(restoreDir, request.snapshot),
+    target,
+    ...(request.toSource === undefined ? {} : { toSource: request.toSource, allowNonEmpty: request.allowNonEmpty ?? false }),
   };
 }
 
@@ -285,21 +314,8 @@ async function runStep(
       // restoring from a repo that is not there must not create it
       const ready = await ensure(step.repo, false);
       if (!ready.ok) return notReady(ready);
-      const output = jsonOutput(log, restoreSummary);
-      const r = await execRestic(ctx, step.repo, restoreArgs(step.snapshot, step.target, step.paths), {
-        onLine: output.onLine,
-      });
-      const summary = output.summary();
-      const outcome = {
-        ...fromProcess({ ...r, stderrTail: r.stderrTail.map((l) => readableJsonLine(l)) }, "restic restore"),
-        ...(summary === undefined ? {} : { summary }),
-      };
-      // restic restores nothing, without an error, when the snapshot has none of the paths
-      const touched = Number(summary?.files_restored ?? 0) + Number(summary?.files_skipped ?? 0);
-      if (outcome.status === "success" && step.paths.length > 0 && touched === 0) {
-        return { ...outcome, status: "failed", reason: `snapshot ${step.snapshot.slice(0, 8)} has none of the given paths` };
-      }
-      return outcome;
+      if (step.toSource === undefined) return resticRestore(ctx, step.repo, step.snapshot, step.target, step.paths, log);
+      return restoreToSource(step, step.toSource, config, ctx, options, log);
     }
     case "retain": {
       const retention = config.repos[step.repo]?.retention;
@@ -363,3 +379,37 @@ function runCommand(step: RunStep, options: RunOptions, log: (stream: LogStream,
   });
 }
 
+/** A snapshot back into a source of its type, by the type's own restore. */
+async function restoreToSource(
+  step: RestoreStep,
+  name: string,
+  config: Config,
+  ctx: ResticContext,
+  options: RunOptions,
+  log: StepLog,
+): Promise<Outcome> {
+  const source = config.sources[name];
+  if (!source) return { status: "failed", reason: `unknown source "${name}"` };
+  const type = sourceType(source);
+  if (type.restore === undefined) return { status: "failed", reason: `sources of type ${source.type} cannot be restored into` };
+  const found = await resolveSnapshot(ctx, step.repo, step.snapshot);
+  if (!found.ok) return found.problem === "cancelled" ? { status: "cancelled", reason: "cancelled" } : { status: "failed", reason: found.reason };
+  const snapshot = found.value;
+  const kind = snapshotKind(snapshot.tags);
+  if (kind !== source.type) {
+    return { status: "failed", reason: `snapshot ${snapshot.shortId} is of type ${kind}, source "${name}" is ${source.type}` };
+  }
+  const of = snapshotSource(snapshot.tags);
+  if (of !== undefined && of !== name) log("info", `snapshot ${snapshot.shortId} is of source "${of}", restoring it into source "${name}"`);
+  return type.restore({
+    name,
+    source,
+    repo: step.repo,
+    snapshot,
+    paths: step.paths,
+    allowNonEmpty: step.allowNonEmpty ?? false,
+    restic: ctx,
+    tools: options.tools ?? {},
+    log,
+  });
+}

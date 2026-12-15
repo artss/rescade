@@ -52,9 +52,13 @@ Usage:
   rescade repos                       repo state and who holds them
   rescade snapshots <repo>            snapshots of a repo, newest first
   rescade ls <repo> <snapshot> [path] what is in a directory of a snapshot (default /)
-  rescade restore <repo> <snapshot> [path...] [--detach]
+  rescade restore <repo> <snapshot|latest> [path...] [--source <name>] [--detach]
                                       restore the snapshot, or only these paths, into the daemon's
                                       restore directory: <restore-dir>/<short id>/<full path>
+  rescade restore <repo> <snapshot|latest> [path...] --to-source <name> --yes [--allow-non-empty]
+                                      restore into the source itself, over what is there: files to
+                                      their paths, database dumps loaded into its server (the daemon
+                                      needs --restore-to-source)
 
 Options:
   --config-dir <path>   directory with *.yaml files, or a single file
@@ -69,6 +73,12 @@ Options:
   --local               run: run the cascade in this process, without the daemon
   --restic <path>       run --local: restic binary (default: $RESCADE_RESTIC, then restic)
   --detach              run, rerun, restore: only start the run and print its id
+  --source <name>       restore: the snapshot must be of this source; latest = its newest snapshot
+                        (needed for latest when the repo holds snapshots of several sources)
+  --to-source <name>    restore: into this source instead of the restore directory; latest is then
+                        its newest snapshot unless --source names another
+  --yes                 restore --to-source: yes, overwrite the source's files or databases
+  --allow-non-empty     restore --to-source: also when the files or databases hold something
   --url <url>           the daemon (default: $RESCADE_URL, then http://127.0.0.1:8765)
   --token-file <path>   API token (default: $RESCADE_TOKEN, $RESCADE_TOKEN_FILE,
                         then ~/.config/rescade/token)
@@ -86,7 +96,7 @@ Exit codes:
   run       0 success, 3 warning, 1 failed, interrupted or config errors, 130 cancelled,
             75 skipped (repos busy or the cascade already running), 2 bad usage
   rerun     as run; 1 also when the run cannot be rerun
-  restore   0 success, 1 failed or interrupted, 130 cancelled, 2 bad usage
+  restore   0 success, 3 warning, 1 failed or interrupted, 130 cancelled, 2 bad usage
   reload    0 reloaded, 1 the config has errors (the daemon keeps the old one) or no connection
   others    0 done, 1 error from the daemon or no connection, 2 bad usage
 `;
@@ -335,6 +345,10 @@ async function restore(argv: string[]): Promise<number> {
       options: {
         detach: { type: "boolean", default: false },
         json: { type: "boolean", default: false },
+        source: { type: "string" },
+        "to-source": { type: "string" },
+        yes: { type: "boolean", default: false },
+        "allow-non-empty": { type: "boolean", default: false },
         ...CONNECTION_OPTIONS,
         help: { type: "boolean", short: "h", default: false },
       },
@@ -350,7 +364,7 @@ async function restore(argv: string[]): Promise<number> {
   }
   const [repo, snapshot, ...paths] = positionals;
   if (repo === undefined || snapshot === undefined) {
-    console.error("rescade: restore needs a repo, a snapshot id and optionally paths");
+    console.error("rescade: restore needs a repo, a snapshot id (or latest) and optionally paths");
     return 2;
   }
   const relative = paths.find((p) => !p.startsWith("/"));
@@ -358,7 +372,29 @@ async function restore(argv: string[]): Promise<number> {
     console.error(`rescade: paths to restore are absolute paths in the snapshot, got "${relative}"`);
     return 2;
   }
-  return restoreRemote(await connect(values), repo, snapshot, paths, values.detach, values.json);
+  const toSource = values["to-source"];
+  if (toSource === undefined && (values.yes || values["allow-non-empty"])) {
+    console.error("rescade: --yes and --allow-non-empty go with --to-source");
+    return 2;
+  }
+  if (toSource !== undefined && !values.yes) {
+    console.error(
+      `rescade: restoring into source "${toSource}" overwrites its files or databases; add --yes if that is what you want`,
+    );
+    return 2;
+  }
+  return restoreRemote(
+    await connect(values),
+    repo,
+    snapshot,
+    {
+      paths,
+      ...(values.source === undefined ? {} : { source: values.source }),
+      ...(toSource === undefined ? {} : { toSource, allowNonEmpty: values["allow-non-empty"] }),
+    },
+    values.detach,
+    values.json,
+  );
 }
 
 const CONNECTION_OPTIONS = {

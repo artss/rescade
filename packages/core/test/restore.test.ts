@@ -53,7 +53,7 @@ describe("restore arguments", () => {
   });
 
   it("restores into <dir>/<short id> and normalizes the paths", () => {
-    expect(restoreStep({ repo: "a", snapshot: ID, paths: ["/etc/", "/etc", "/home/./x"] }, "/restore")).toEqual({
+    expect(restoreStep({ repo: "a", snapshot: ID, paths: ["/etc/", "/etc", "/home/./x"] }, { restoreDir: "/restore" })).toEqual({
       type: "restore",
       repo: "a",
       snapshot: ID,
@@ -61,14 +61,14 @@ describe("restore arguments", () => {
       target: "/restore/c8b33f97",
     });
     // "/" among the paths is the whole snapshot
-    expect(restoreStep({ repo: "a", snapshot: "c8b33f97", paths: ["/etc", "/"] }, "/restore").paths).toEqual([]);
+    expect(restoreStep({ repo: "a", snapshot: "c8b33f97", paths: ["/etc", "/"] }, { restoreDir: "/restore" }).paths).toEqual([]);
   });
 });
 
 describe("runRestore", () => {
   const run = (paths: string[], extra: Record<string, string> = {}, config: Config = baseConfig()) => {
     const events: RunEvent[] = [];
-    const done = runRestore(config, restoreStep({ repo: "a", snapshot: "c8b33f97", paths }, restoreDir), {
+    const done = runRestore(config, restoreStep({ repo: "a", snapshot: "c8b33f97", paths }, { restoreDir }), {
       restic: FAKE_RESTIC,
       env: fake.env(extra),
       killGraceMs: 500,
@@ -127,7 +127,7 @@ describe("runRestore", () => {
   });
 
   it("fails on an unknown snapshot with restic's message", async () => {
-    const result = await runRestore(baseConfig(), restoreStep({ repo: "a", snapshot: "deadbeef" }, restoreDir), {
+    const result = await runRestore(baseConfig(), restoreStep({ repo: "a", snapshot: "deadbeef" }, { restoreDir }), {
       restic: FAKE_RESTIC,
       env: fake.env(),
     });
@@ -136,7 +136,7 @@ describe("runRestore", () => {
   });
 
   it("does not create a repo that does not exist", async () => {
-    const result = await runRestore(baseConfig(), restoreStep({ repo: "c", snapshot: "c8b33f97" }, restoreDir), {
+    const result = await runRestore(baseConfig(), restoreStep({ repo: "c", snapshot: "c8b33f97" }, { restoreDir }), {
       restic: FAKE_RESTIC,
       env: fake.env(),
     });
@@ -147,7 +147,7 @@ describe("runRestore", () => {
 
   it("is cancelled with SIGTERM", async () => {
     const ac = new AbortController();
-    const done = runRestore(baseConfig(), restoreStep({ repo: "a", snapshot: "c8b33f97" }, restoreDir), {
+    const done = runRestore(baseConfig(), restoreStep({ repo: "a", snapshot: "c8b33f97" }, { restoreDir }), {
       restic: FAKE_RESTIC,
       env: fake.env({ FAKE_RESTIC_HANG: "restore" }),
       killGraceMs: 500,

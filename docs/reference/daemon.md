@@ -12,6 +12,7 @@ its variable. The Docker image sets the ones marked "image".
 | `--config-edit` | `RESCADE_CONFIG_EDIT=1` | off | let the web interface read and change the config files ([why it is off](../guide/web-ui#editing-the-config)) |
 | `--data-dir <path>` | `RESCADE_DATA_DIR` | `/var/lib/rescade` | the history database `rescade.db` |
 | `--restore-dir <path>` | `RESCADE_RESTORE_DIR` | unset: restore is off | where snapshots are [restored](../guide/restore) to; created if missing |
+| `--restore-to-source` | `RESCADE_RESTORE_TO_SOURCE=1` | off | let restore put snapshots back into their sources, over their files and databases ([restore](../guide/restore#restoring-into-the-source)) |
 | `--token-file <path>` | `RESCADE_TOKEN_FILE` | `/etc/rescade/token` (image: `/run/secrets/rescade_token`) | the API token |
 | | `RESCADE_TOKEN` | | the API token itself, instead of a file |
 | `--restic <path>` | `RESCADE_RESTIC` | `restic` from `PATH` | the restic binary |

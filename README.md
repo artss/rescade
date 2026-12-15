@@ -109,7 +109,10 @@ mounted read-only, history and restic's cache in a volume.
     rescade repos
     rescade snapshots <repo>
     rescade ls <repo> <snapshot> [path]
-    rescade restore <repo> <snapshot> [path...] [--detach]   # into <restore dir>/<short id>/<full path>
+    rescade restore <repo> <snapshot|latest> [path...] [--source <name>] [--detach]
+                                        # into <restore dir>/<short id>/<full path>
+    rescade restore <repo> <snapshot|latest> [path...] --to-source <name> --yes [--allow-non-empty]
+                                        # back into the source: files in place, databases into their server
 
 All of them take `--json`, `--url` (default `$RESCADE_URL`, then `http://127.0.0.1:8765`) and
 `--token-file` (default `$RESCADE_TOKEN`, `$RESCADE_TOKEN_FILE`, then `~/.config/rescade/token`).
@@ -119,9 +122,39 @@ Exit codes:
 - `validate`: 0 valid, 1 errors in the config, 2 bad usage.
 - `run`: 0 success, 3 warning, 1 failed, interrupted or config errors, 130 cancelled,
   75 skipped (repos busy or the cascade already running), 2 bad usage.
-- `restore`: 0 success, 1 failed or interrupted, 130 cancelled, 2 bad usage.
+- `restore`: 0 success, 3 warning, 1 failed or interrupted, 130 cancelled, 2 bad usage.
 - `reload`: 0 reloaded, 1 errors in the new config (the daemon keeps the old one) or no connection.
 - the others: 0 done, 1 error from the daemon or no connection, 2 bad usage.
+
+## Restoring by hand, without rescade
+
+Snapshots are plain restic snapshots, so restic alone gets everything back when rescade is not there. Each one is
+tagged `source:<name>` and `type:<type>`; set the repo and its password first:
+
+```sh
+export RESTIC_REPOSITORY=/mnt/backups/system RESTIC_PASSWORD_FILE=/root/system.pass
+restic snapshots --tag source:home                     # the snapshots of one source
+restic restore latest --tag source:home --target /     # files back where they were (overwrites them)
+restic restore c8b33f97:/host/home --target /home      # made in Docker with sources under /host
+```
+
+A `postgres` source holds plain SQL dumps: `/<source>/<db>.sql` for each database, `/<source>/all.sql` for
+`databases: all`. A database dump does not create its database, and drops and creates its own objects:
+
+```sh
+restic ls latest --tag source:firefly-db /firefly-db   # which dumps there are
+restic dump latest --tag source:firefly-db /firefly-db/firefly.sql \
+  | psql -X -v ON_ERROR_STOP=1 --single-transaction -h db -U firefly -d firefly
+```
+
+- A server before PostgreSQL 17 does not know `SET transaction_timeout = 0;`, which every dump of the bundled
+  `pg_dump` starts with: put `| sed '/^SET transaction_timeout = 0;$/d'` before `psql`.
+- A dump made from a server before 15 says `ALTER SCHEMA public OWNER TO postgres`; on 15 or newer only a
+  superuser may load that line (`-U postgres`).
+- `all.sql` goes into the database `postgres` of a server of PostgreSQL 15 or newer, without `ON_ERROR_STOP` and
+  `--single-transaction`; as a superuser it always reports that the current user cannot be dropped and already
+  exists, which is harmless. On an older server it drops `template1` and cannot create it again: take the
+  databases you need from it by hand instead.
 
 ## Config
 

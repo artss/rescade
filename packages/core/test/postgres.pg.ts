@@ -5,7 +5,16 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { checkSources, runCascade, type Config, type PostgresSource, type Step } from "../src/index.js";
+import {
+  checkSources,
+  restoreStep,
+  runCascade,
+  runRestore,
+  type Config,
+  type PostgresSource,
+  type RestoreRequest,
+  type Step,
+} from "../src/index.js";
 import { repo } from "./helpers/fake.js";
 
 const RESTIC = process.env.RESCADE_RESTIC ?? "restic";
@@ -183,6 +192,94 @@ describe.each(SERVERS)("PostgreSQL $major", ({ major, host }) => {
       reason: expect.stringMatching(/^pg_dump failed \(exit code 1\): .*permission denied for (table|relation) secret/),
     });
     expect(restic(["snapshots", "--json", "--tag", `source:${name}-locked`])).toBe(before);
+  });
+});
+
+/** Restores into a source of `sources`, with the snapshots the backups above made in the repo. */
+async function restore(sources: Record<string, PostgresSource>, request: Omit<RestoreRequest, "repo">) {
+  const cfg = config(sources, []);
+  const logs: string[] = [];
+  const result = await runRestore(cfg, restoreStep({ repo: "r", ...request }, { config: cfg }), {
+    restic: RESTIC,
+    env,
+    tools: tools(),
+    onEvent: (e) => {
+      if (e.kind === "log") logs.push(`${e.stream}: ${e.line}`);
+    },
+  });
+  return { step: result.steps[0]!, logs };
+}
+const latest = (source: string) =>
+  (JSON.parse(restic(["snapshots", "--json", "--latest", "1", "--tag", `source:${source}`])) as Array<{ id: string }>)[0]!.id;
+const items = (host: string) => psql(host, "app", "SELECT count(*) FROM items", "app", "apppw").trim();
+
+describe.each(SERVERS)("restore into PostgreSQL $major", ({ major, host }) => {
+  const name = `pg${major}`;
+
+  it("puts a database back over the one there only when allowed", async () => {
+    const sources = { [`${name}-app`]: source(host, ["app"]) };
+    psql(host, "app", "DELETE FROM items WHERE id > 10", "app", "apppw");
+    const refused = await restore(sources, { snapshot: latest(`${name}-app`), toSource: `${name}-app` });
+    expect(refused.step).toMatchObject({ status: "failed", reason: expect.stringMatching(/^database "app" \(1 tables, views and sequences\) not empty/) });
+    expect(items(host)).toBe("10");
+
+    const { step, logs } = await restore(sources, { snapshot: latest(`${name}-app`), toSource: `${name}-app`, allowNonEmpty: true });
+    expect(step).toMatchObject({ status: "success" });
+    expect(items(host)).toBe("1000");
+    if (major < 17) expect(logs).toContainEqual(expect.stringContaining("does not know transaction_timeout"));
+  });
+
+  it("puts two databases back one after another", async () => {
+    const sources = { [`${name}-both`]: source(host, ["app", "wiki"]) };
+    psql(host, "wiki", "DELETE FROM pages", "app", "apppw");
+    const { step } = await restore(sources, { snapshot: latest(`${name}-both`), toSource: `${name}-both`, allowNonEmpty: true });
+    expect(step).toMatchObject({ status: "success" });
+    expect(psql(host, "wiki", "SELECT string_agg(title, ',' ORDER BY title) FROM pages", "app", "apppw").trim()).toBe("About,Home");
+  });
+
+  it(major >= 15 ? "loads the whole cluster past the errors about its own login" : "refuses the whole cluster", async () => {
+    const sources = { [`${name}-all`]: source(host, "all", { user: "postgres", password: SUPER_PASSWORD }) };
+    // a database made after the dump (app_copy, owned by app) would keep its owner from being dropped: a warning
+    psql(host, "postgres", "DROP DATABASE IF EXISTS app_copy; DROP DATABASE wiki");
+    const { step, logs } = await restore(sources, { snapshot: latest(`${name}-all`), toSource: `${name}-all`, allowNonEmpty: true });
+    if (major < 15) {
+      expect(step).toMatchObject({ status: "failed", reason: expect.stringMatching(new RegExp(`^the dump of a whole cluster cannot be loaded into PostgreSQL ${major} `)) });
+      psql(host, "postgres", "CREATE DATABASE wiki OWNER app");
+      expect(psql(host, "template1", "SELECT 1").trim()).toBe("1");
+      return;
+    }
+    expect(step.reason ?? "").toBe("");
+    expect(step).toMatchObject({ status: "success" });
+    expect(logs).toContain("info: expected: ERROR: current user cannot be dropped");
+    expect(psql(host, "wiki", "SELECT count(*) FROM pages", "app", "apppw").trim()).toBe("2");
+    expect(items(host)).toBe("1000");
+  });
+});
+
+describe("moving a database to a newer server", () => {
+  const [oldest, newest] = [SERVERS[0], SERVERS.at(-1)];
+  const moving = oldest !== undefined && newest !== undefined && oldest.major < 15 && newest.major >= 15;
+  it.skipIf(!moving)("loads a dump of a server before 15 into a newer one as a superuser, not as the owner", async () => {
+    const from = `pg${oldest!.major}-app`;
+    const into = `pg${newest!.major}-app`;
+    const sources = {
+      [from]: source(oldest!.host, ["app"]),
+      [into]: source(newest!.host, ["app"]),
+      [`${into}-su`]: source(newest!.host, ["app"], { user: "postgres", password: SUPER_PASSWORD }),
+    };
+    psql(newest!.host, "app", "DROP TABLE items", "app", "apppw");
+    // before 15 the schema public belonged to postgres, and the dump says so; since 15 it is the database owner's
+    const asOwner = await restore(sources, { snapshot: latest(from), toSource: into });
+    expect(asOwner.step).toMatchObject({
+      status: "failed",
+      reason: `loading /${from}/app.sql into database "app" failed (psql exit code 3): must be able to SET ROLE "postgres"`,
+    });
+    expect(asOwner.logs).toContain(`info: snapshot ${latest(from).slice(0, 8)} is of source "${from}", restoring it into source "${into}"`);
+
+    const { step } = await restore(sources, { snapshot: latest(from), toSource: `${into}-su` });
+    expect(step.reason ?? "").toBe("");
+    expect(items(newest!.host)).toBe("1000");
+    expect(psql(newest!.host, "app", "SELECT tableowner FROM pg_tables WHERE tablename = 'items'").trim()).toBe("app");
   });
 });
 

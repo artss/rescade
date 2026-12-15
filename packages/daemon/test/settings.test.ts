@@ -33,6 +33,7 @@ describe("daemon settings", () => {
       dataDir: "/d",
       configDir: "config",
       configEdit: false,
+      restoreToSource: false,
       restic: "restic",
       shoutrrr: "shoutrrr",
       token: "t",
@@ -118,6 +119,13 @@ describe("daemon settings", () => {
     expect(await readSettings([], { ...env, RESCADE_CONFIG_EDIT: "true" }, () => {})).toMatchObject({ configEdit: true });
     expect(await readSettings([], { ...env, RESCADE_CONFIG_EDIT: "0" }, () => {})).toMatchObject({ configEdit: false });
     await expect(readSettings([], { ...env, RESCADE_CONFIG_EDIT: "maybe" }, () => {})).rejects.toThrow("RESCADE_CONFIG_EDIT");
+  });
+
+  it("lets restore go into sources only by the flag or the environment", async () => {
+    const env = { RESCADE_TOKEN: "t" };
+    expect(await readSettings(["--restore-to-source"], env, () => {})).toMatchObject({ restoreToSource: true });
+    expect(await readSettings([], { ...env, RESCADE_RESTORE_TO_SOURCE: "1" }, () => {})).toMatchObject({ restoreToSource: true });
+    expect(await readSettings([], env, () => {})).toMatchObject({ restoreToSource: false });
   });
 
   it("reads the public URL of the web UI without a trailing slash", async () => {

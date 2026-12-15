@@ -55,6 +55,12 @@ export class FakePg {
     }
   }
 
+  /** What was loaded into `db` with psql; undefined when nothing was. */
+  loaded(db: string): string | undefined {
+    const file = path.join(this.dir, "loaded", `${db}.sql`);
+    return existsSync(file) ? readFileSync(file, "utf8") : undefined;
+  }
+
   sigterm(): boolean {
     return existsSync(path.join(this.dir, "sigterm"));
   }

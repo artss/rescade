@@ -8,7 +8,16 @@ export { expandString } from "./config/expand.js";
 export { formatDuration, parseDuration } from "./config/schema.js";
 export type * from "./config/types.js";
 export { DEFAULT_NOTIFY_EVENTS, DEFAULT_RUN_TIMEOUT_MS, NOTIFY_EVENTS } from "./config/types.js";
-export { MAX_RESTORE_PATHS, runCascade, runRestore, describeStep, restoreStep, restoreTarget, stepRepos } from "./run/cascade.js";
+export {
+  MAX_RESTORE_PATHS,
+  runCascade,
+  runRestore,
+  describeStep,
+  restoreStep,
+  restoreTarget,
+  sourceTarget,
+  stepRepos,
+} from "./run/cascade.js";
 export type {
   LogStream,
   RestoreRequest,
@@ -50,7 +59,17 @@ export { ensureRepo } from "./restic/ensure.js";
 export type { EnsureResult, RepoConfig, RepoProblem } from "./restic/ensure.js";
 export { MAX_LOCK_DETAILS, STALE_LOCK_MS } from "./restic/lockfiles.js";
 export type { RepoLockList, ResticLock } from "./restic/lockfiles.js";
-export { BROWSE_RETRY_LOCK, listDir, listSnapshots, MAX_DIR_ENTRIES, SNAPSHOT_ID } from "./restic/snapshots.js";
+export {
+  BROWSE_RETRY_LOCK,
+  listDir,
+  listSnapshots,
+  MAX_DIR_ENTRIES,
+  resolveSnapshot,
+  SNAPSHOT_ID,
+  SNAPSHOT_SPEC,
+  snapshotKind,
+  snapshotSource,
+} from "./restic/snapshots.js";
 export type { BrowseProblem, BrowseResult, Snapshot, SnapshotDir, SnapshotEntry } from "./restic/snapshots.js";
 export { DEFAULT_REPO_CHECK_TIMEOUT_MS, EXIT, literalPattern, resticCommand } from "./restic/restic.js";
 export type { ResticContext } from "./restic/restic.js";

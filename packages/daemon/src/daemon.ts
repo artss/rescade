@@ -79,6 +79,7 @@ export async function startDaemon(settings: Settings, logger: Logger, options: D
     startedAt,
     config: { path: settings.configDir, loadedAt: startedAt, editable: settings.configEdit ?? false },
     ...(settings.restoreDir === undefined ? {} : { restoreDir: settings.restoreDir }),
+    restoreToSource: settings.restoreToSource ?? false,
   };
 
   await mkdir(settings.dataDir, { recursive: true, mode: 0o700 });
@@ -172,8 +173,10 @@ export async function startDaemon(settings: Settings, logger: Logger, options: D
       repoCheckTimeoutMs: settings.repoCheckTimeoutMs,
       store,
       ...(settings.restoreDir === undefined ? {} : { restoreDir: settings.restoreDir }),
+      restoreToSource: settings.restoreToSource ?? false,
     });
     if (settings.restoreDir !== undefined) logger.info({ dir: settings.restoreDir }, "restore is on");
+    if (settings.restoreToSource) logger.warn("restore into sources is on: anyone with the token can overwrite files and databases of the sources");
     runner.subscribe((e) => {
       if (e.kind === "repo") repos.update(e.repo, e.result, e.at);
       logEvent(logger, e);

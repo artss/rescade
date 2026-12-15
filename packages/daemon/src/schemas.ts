@@ -52,7 +52,13 @@ const Restore = {
     repo: { type: "string" },
     snapshot: { type: "string", description: "The snapshot id as given" },
     paths: { type: "array", items: { type: "string" }, description: "Empty: the whole snapshot" },
-    target: { type: "string", description: "`<restore dir>/<short id>`; the snapshot's paths are kept below it" },
+    target: {
+      type: "string",
+      description:
+        "`<restore dir>/<short id>`, the snapshot's paths kept below it; for a restore into a source, `/` (files) or `user@host:port`",
+    },
+    toSource: { type: "string", description: "The source restored into, instead of the restore directory" },
+    allowNonEmpty: { type: "boolean", description: "Whether the restore into a source may overwrite what is there" },
   },
   required: ["repo", "snapshot", "paths", "target"],
 } as const;
@@ -307,8 +313,12 @@ const Status = {
       type: "string",
       description: "Where snapshots are restored (`<restoreDir>/<short id>`); absent = restore is off",
     },
+    restoreToSource: {
+      type: "boolean",
+      description: "Whether a restore may go into a source, over its files or databases (`--restore-to-source`)",
+    },
   },
-  required: ["version", "startedAt", "config"],
+  required: ["version", "startedAt", "config", "restoreToSource"],
 } as const;
 
 const ConfigFileInfo = {

@@ -1,3 +1,4 @@
+import type { Writable } from "node:stream";
 import type { BackupSource, BackupStep, CheckStep, FilesSource, PruneStep, Repo, Retention } from "../config/types.js";
 import type { EnsureResult } from "./ensure.js";
 import { runProcess, type ProcessResult, type Stream } from "./process.js";
@@ -98,6 +99,8 @@ export function execRestic(
     /** Instead of `ctx.env`: what restic starts from (a dump command started by restic gets it too). */
     env?: Record<string, string | undefined>;
     cwd?: string;
+    /** restic's stdout as it is (`restic dump`), not ended by restic's exit. */
+    stdout?: Writable;
   } = {},
 ): Promise<ProcessResult> {
   const repo = ctx.repos[target];
@@ -115,6 +118,7 @@ export function execRestic(
     signal: ctx.signal,
     killGraceMs: ctx.killGraceMs,
     onLine: opts.onLine,
+    ...(opts.stdout === undefined ? {} : { stdout: opts.stdout }),
   });
 }
 
@@ -208,6 +212,9 @@ export const copyArgs = (): string[] => ["copy"];
 export const literalPattern = (p: string): string => p.replace(/[*?[\]\\]/g, "\\$&");
 
 /** The whole snapshot without `paths`; otherwise only those paths, directories with everything below them. */
+/** One file of a snapshot to stdout. */
+export const dumpArgs = (snapshot: string, file: string): string[] => ["dump", "--", snapshot, file];
+
 export function restoreArgs(snapshot: string, target: string, paths: string[]): string[] {
   const args = ["restore", "--json", "--target", target];
   for (const p of paths) args.push("--include", literalPattern(p));

@@ -17,6 +17,8 @@ export interface RunnerOptions extends Pick<RunOptions, "restic" | "env" | "kill
   store: Store;
   /** Where snapshots are restored (`<restoreDir>/<short id>`); without it `restore` is refused. */
   restoreDir?: string;
+  /** Whether a restore may go into a source (files back in place, databases on their server). */
+  restoreToSource?: boolean;
 }
 
 /** What the runner reports as runs go on; the same changes are written to the store. */
@@ -93,6 +95,10 @@ export class Runner {
     return this.options.restoreDir;
   }
 
+  get restoreToSource(): boolean {
+    return this.options.restoreToSource ?? false;
+  }
+
   /** True once `stop` was called: new runs are refused. */
   get isStopping(): boolean {
     return this.stopping;
@@ -167,17 +173,24 @@ export class Runner {
   }
 
   /**
-   * Starts restoring a snapshot (or some of its paths) into `<restoreDir>/<short id>` and returns the run's record.
+   * Starts restoring a snapshot (or some of its paths) into `<restoreDir>/<short id>`, or into a source, and returns
+   * the run's record.
    * The run waits for the repo's mutex as long as it takes, so prune and backup wait for the restore.
    */
   restore(request: RestoreRequest): RunRecord {
     const config = this.config;
     if (this.stopping) throw new Error("the runner is stopping");
-    if (this.options.restoreDir === undefined) throw new Error("restore is not enabled: no restore directory is set");
+    if (request.toSource !== undefined && !this.restoreToSource) throw new Error("restore into a source is not enabled");
     if (!config.repos[request.repo]) throw new Error(`unknown repo "${request.repo}"`);
-    const step = restoreStep(request, this.options.restoreDir);
+    const step = restoreStep(request, { config, ...(this.options.restoreDir === undefined ? {} : { restoreDir: this.options.restoreDir }) });
     const run = this.options.store.insertRun({
-      restore: { repo: step.repo, snapshot: step.snapshot, paths: step.paths, target: step.target },
+      restore: {
+        repo: step.repo,
+        snapshot: step.snapshot,
+        paths: step.paths,
+        target: step.target,
+        ...(step.toSource === undefined ? {} : { toSource: step.toSource, allowNonEmpty: step.allowNonEmpty ?? false }),
+      },
       trigger: "manual",
       status: "running",
       startedAt: Date.now(),

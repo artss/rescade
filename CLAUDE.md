@@ -30,7 +30,7 @@ API под `/api`, остальные пути отдают собранный �
 `/api/repos/:name/snapshots[/:id/ls]`, CLI `snapshots` и `ls`, страница репо `pages/Repo.tsx` (состояние и снапшоты, ссылка с имени на `/repos`),
 снапшот деревом `components/SnapshotTree.tsx` (`@headless-tree`, подгрузка каталога при раскрытии, чекбоксы для restore, логика выбора в `selection.ts`); у шага backup поле
 `repo`, схема базы v2 с миграцией в `Store.open`). Бэкенды restic (`src/config/backends.ts`: префикс `path`, опции по бэкенду, конфликты `env`/`options` в парах
-`copy`/`from`; описание в `docs/guide/backends.md`). 389 тестов vitest (проекты `node` и `web`), фейковый restic в `packages/core/test/fake-restic.mjs`, 14 интеграционных с настоящим restic
+`copy`/`from`; описание в `docs/guide/backends.md`). 416 тестов vitest (проекты `node` и `web`), фейковый restic в `packages/core/test/fake-restic.mjs`, 14 интеграционных с настоящим restic
 (проверено на 0.19.1), пример в `examples/config`.
 
 Шаги 1–7 из DESIGN.md сделаны. Шаг 8: `Dockerfile`, `.github/workflows/ci.yaml` (тесты, затем образ
@@ -53,7 +53,9 @@ API под `/api`, остальные пути отдают собранный �
 
 Источники PostgreSQL (в работе, ветка `feat/postgres-sources`, см. DESIGN.md): схема по `type` (`parseSource` в
 `config/schema.ts`, ключи чужого типа называются), реализации типов `packages/core/src/sources/` (`SourceType`: `check`,
-`backup`; реестр `sourceType()`, `checkSources`), `pg.ts` (аргументы и окружение клиентов, версии, разбор ошибок),
+`backup`, `restore`; реестр `sourceType()`, `checkSources`), restore в источник (`postgres-restore.ts`: `restic dump`
+в `psql`; `files.ts`: `restic restore --target /`), `latest`/`--source`/`--to-source` у restore (`resolveSnapshot`,
+`snapshotKind` в `restic/snapshots.ts`, флаг демона `--restore-to-source`, `runProcess` с `stdin`/`stdout` потоком), `pg.ts` (аргументы и окружение клиентов, версии, разбор ошибок),
 `postgres.ts` (онлайн-проверка и backup: стрим одной базы или `all`, несколько баз через `<dataDir>/staging/<repo>/<source>`),
 общий разбор вывода шагов в `run/output.ts`, `retain` по тегу `source:` и по-старому для нетегированных (`run/retain.ts`).
 Теги `source:`/`type:` у всех снапшотов (`snapshotTags`). Документация `docs/guide/postgres.md`, пример `examples/config/05-databases.yaml`. `--pg-bin-dir` /
@@ -229,5 +231,11 @@ SIGHUP, `interrupted` после `docker stop` и после `kill -9`). Рел�
   под `postgres` всегда даёт ошибки `current user cannot be dropped` и `role "postgres" already exists`, поэтому
   `all.sql` с `ON_ERROR_STOP` не накатывается. `scripts/pg-test.sh` монтирует `node_modules` хоста в контейнер
   на Debian (glibc), не на Alpine.
+- `psql` с дампом на stdin печатает результаты `SELECT set_config(...)` из дампа: `--output=/dev/null`, ошибки идут в
+  stderr. С `--single-transaction` коммит уходит на EOF stdin, поэтому stdin закрываем только после кода 0 у
+  `restic dump` (`runProcess` с `stdout` не закрывает поток сам).
+- Дамп с сервера < 15 содержит `ALTER SCHEMA public OWNER TO postgres`; на сервер >= 15 его грузит только
+  суперпользователь. Восстановление `all.sql`, когда на сервере есть база, которой не было в дампе и владелец которой
+  роль из дампа: `role "x" cannot be dropped because some objects depend on it` (у rescade это `warning`).
 - Описание в `DESCRIPTIONS` или пометка в `REFS` (`jsonschema.ts`) по несуществующему пути бросает при построении схемы: переименование
   поля в zod без правки описаний ловит тест ядра.

@@ -52,18 +52,49 @@ Before dumping, rescade connects with `psql` and checks the login, that the data
 newer than the client (`pg_dump` refuses to dump a newer server): "server 19, bundled pg_dump 18" means the image
 needs an update. Backups need restic 0.19 or newer; the daemon and `run --local` warn about an older one.
 
+## Restoring
+
+Without more, a restore puts the dumps into the daemon's restore directory as files, like any snapshot
+([Restoring](./restore)). With `--to-source` (the daemon needs `--restore-to-source`) they are loaded into the
+source's server:
+
+```sh
+rescade restore db-local latest --to-source firefly-db --yes                     # every dump of the snapshot
+rescade restore db-local latest --to-source wiki-db --yes /wiki-db/wiki.sql      # one of them
+```
+
+Each dump goes from `restic dump` straight into `psql`, one after another, nothing on disk:
+
+- **A database** (`<db>.sql`) is loaded into the database of that name, in one transaction that stops at the first
+  error: it is all there or none of it. The database must exist (create it first: the dump does not), be one of the
+  source's `databases` (or the source is `all`), and hold no tables, views or sequences, unless
+  `--allow-non-empty`. The dump drops and creates its own objects; others in the database are left alone. When
+  restic cannot read the dump to the end, psql is stopped before it commits.
+- **The whole cluster** (`all.sql`) needs a source of `databases: all` and a superuser login, and is loaded into
+  the database `postgres` without one transaction (it creates databases). A cluster that has databases besides
+  `postgres` needs `--allow-non-empty`. Loading it as a superuser always fails to drop and to create that same login;
+  rescade expects those two errors, any other makes the restore a warning, with the first one as its reason.
+- The snapshot may be of another `postgres` source: a production database can be loaded into a staging server.
+
+Every check is made before the first dump is loaded. Restoring several databases stops at the first that fails;
+the log says how many were loaded before it.
+
 ## Old servers
 
-A dump is written by the client in the image, so it is meant to be loaded into a server of its version or older back
-to the dumped one, with two limits for servers before PostgreSQL 17 and 15:
+A dump is written by the client in the image, so it is meant for a server of its version or older, back to the
+dumped one. Servers before PostgreSQL 17 and 15 have these limits (tested on 10):
 
-- Every dump starts with `SET transaction_timeout = 0;`, a setting servers before 17 do not know. Loaded with `psql`
-  as it is, that line is an error and the rest goes on; with `-v ON_ERROR_STOP=1` the load stops there. Remove it
-  first: `sed '/^SET transaction_timeout = 0;$/d'`.
+- Every dump starts with `SET transaction_timeout = 0;`, a setting servers before 17 do not know. rescade leaves
+  the line out when it loads a dump into such a server. By hand: `sed '/^SET transaction_timeout = 0;$/d'`.
 - The dump of the whole cluster (`databases: all`) creates each database with `LOCALE_PROVIDER = libc LOCALE = ...`,
   which servers before 15 do not take: loaded into one, the dump drops `template1`, fails to create it again and
-  stops at connecting to it, leaving the server without `template1`. Load such a dump into PostgreSQL 15 or newer (an
-  upgrade), and back up the databases of an older server by name, `databases: [a, b]`: those dumps load back into it.
+  stops at connecting to it, leaving the server without `template1`. rescade refuses to load it there. Load such
+  a dump into PostgreSQL 15 or newer (an upgrade), and back up the databases of an older server by name,
+  `databases: [a, b]`: those dumps load back into it.
+- Before 15 the schema `public` belonged to `postgres`, and a dump says so (`ALTER SCHEMA public OWNER TO
+  postgres`); since 15 it belongs to the database's owner, who may not give it away. Moving a database from an
+  older server to 15 or newer therefore needs a superuser login on the target source: as the database's owner the
+  load fails with `must be able to SET ROLE "postgres"`. The tables keep their owners either way.
 
 ## Checks before the first run
 

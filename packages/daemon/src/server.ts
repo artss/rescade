@@ -8,6 +8,9 @@ import {
   configJsonSchema,
   listDir,
   listSnapshots,
+  resolveSnapshot,
+  snapshotKind,
+  SNAPSHOT_SPEC,
   MAX_DIR_ENTRIES,
   MAX_RESTORE_PATHS,
   rerunFrom,
@@ -21,6 +24,7 @@ import {
   type RunState,
   type Scheduler,
   type Store,
+  type Snapshot,
 } from "@rescade/core";
 import { stepView } from "./cascades.js";
 import { ConfigFileError, type ConfigDiagnostic, type ConfigFiles } from "./configfiles.js";
@@ -56,6 +60,8 @@ export interface DaemonStatus {
   };
   /** Where snapshots are restored; absent = restore is off. */
   restoreDir?: string;
+  /** Whether a restore may go into a source (`--restore-to-source`). */
+  restoreToSource: boolean;
 }
 
 export interface ServerDeps {
@@ -613,20 +619,28 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     },
   );
 
-  app.post<{ Params: { name: string; id: string }; Body: { paths?: string[] } | undefined }>(
+  type RestoreBody = { paths?: string[]; source?: string; toSource?: string; allowNonEmpty?: boolean };
+  app.post<{ Params: { name: string; id: string }; Body: RestoreBody | undefined }>(
     `${API_PREFIX}/repos/:name/snapshots/:id/restore`,
     {
       schema: {
         summary: "Restore a snapshot, or some of its paths",
         description:
           "Starts a run that restores into `<restore dir>/<short id>` of the daemon (`--restore-dir`), keeping the " +
-          "snapshot's full paths below it; files already there are overwritten, nothing is deleted. The run waits for " +
-          "the repo's mutex, so backup and prune of the repo wait for it. Follow it as any run.",
+          "snapshot's full paths below it; files already there are overwritten, nothing is deleted. With `toSource` " +
+          "(only when the daemon runs with `--restore-to-source`) the snapshot goes back into that source instead: " +
+          "files to their paths within its include paths, database dumps loaded into its server; a target that " +
+          "holds anything is refused unless `allowNonEmpty`. The run waits for the repo's mutex, so backup and " +
+          "prune of the repo wait for it. Follow it as any run.",
         params: {
           type: "object",
           properties: {
             name: { type: "string" },
-            id: { type: "string", pattern: SNAPSHOT_ID.source, description: "Snapshot id, full or at least 8 characters" },
+            id: {
+              type: "string",
+              pattern: SNAPSHOT_SPEC.source,
+              description: 'Snapshot id, full or at least 8 characters, or "latest" (of `source`, else of `toSource`)',
+            },
           },
           required: ["name", "id"],
         },
@@ -639,6 +653,12 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
               items: { type: "string", pattern: "^/[^\\u0000]*$" },
               description: "Absolute paths in the snapshot, directories with everything below; absent or empty = all",
             },
+            source: {
+              type: "string",
+              description: 'The snapshot must be of this source; "latest" is its newest snapshot',
+            },
+            toSource: { type: "string", description: "Restore into this source (of the snapshot's type), not the restore directory" },
+            allowNonEmpty: { type: "boolean", description: "With `toSource`: overwrite files or databases that hold something" },
           },
           additionalProperties: false,
         },
@@ -647,9 +667,11 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
           "The new run",
           ref("Run"),
           400,
-          [404, "No such repo"],
-          [409, "Restore is not enabled on the daemon"],
+          [404, "No such repo, source or snapshot"],
+          [409, "Restore (into a directory or into sources) is not enabled on the daemon, or the snapshot is of another type than the source"],
+          502,
           503,
+          504,
         ),
       },
       // a POST without a body restores the whole snapshot; validation needs an object
@@ -658,16 +680,51 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       },
     },
     async (request, reply) => {
-      const { name, id: snapshot } = request.params;
-      if (!deps.config().repos[name]) return reply.code(404).send({ error: `unknown repo "${name}"` });
-      if (deps.runner.restoreDir === undefined) {
-        return reply
-          .code(409)
-          .send({ error: "restore is not enabled: start rescaded with --restore-dir or RESCADE_RESTORE_DIR" });
+      const { name, id } = request.params;
+      const body = request.body ?? {};
+      const config = deps.config();
+      if (!config.repos[name]) return reply.code(404).send({ error: `unknown repo "${name}"` });
+      const { toSource } = body;
+      if (toSource === undefined) {
+        if (body.allowNonEmpty !== undefined) return reply.code(400).send({ error: "allowNonEmpty goes with toSource" });
+        if (deps.runner.restoreDir === undefined) {
+          return reply
+            .code(409)
+            .send({ error: "restore is not enabled: start rescaded with --restore-dir or RESCADE_RESTORE_DIR" });
+        }
+      } else {
+        if (!deps.runner.restoreToSource) {
+          return reply.code(409).send({
+            error: "restore into a source is not enabled: start rescaded with --restore-to-source or RESCADE_RESTORE_TO_SOURCE=1",
+          });
+        }
+        if (!config.sources[toSource]) return reply.code(404).send({ error: `unknown source "${toSource}"` });
       }
       if (deps.runner.isStopping) return reply.code(503).send({ error: "the daemon is stopping" });
-      const run = deps.runner.restore({ repo: name, snapshot, paths: request.body?.paths ?? [] });
-      request.log.info({ run: run.id, repo: name, snapshot, target: run.restore?.target }, "restore requested");
+
+      // "latest", a source to match or a type to compare: the snapshot is looked up now, so the run names it
+      let snapshot = id;
+      const filter = body.source ?? (id === "latest" ? toSource : undefined);
+      if (id === "latest" || filter !== undefined || toSource !== undefined) {
+        const found = await browse(request, reply, name, (ctx) => resolveSnapshot(ctx, name, id, filter));
+        if (reply.sent) return reply;
+        const s = found as Snapshot;
+        snapshot = s.id;
+        if (toSource !== undefined) {
+          const kind = snapshotKind(s.tags);
+          const type = config.sources[toSource]!.type;
+          if (kind !== type) {
+            return reply.code(409).send({ error: `snapshot ${s.shortId} is of type ${kind}, source "${toSource}" is ${type}` });
+          }
+        }
+      }
+      const run = deps.runner.restore({
+        repo: name,
+        snapshot,
+        paths: body.paths ?? [],
+        ...(toSource === undefined ? {} : { toSource, allowNonEmpty: body.allowNonEmpty ?? false }),
+      });
+      request.log.info({ run: run.id, repo: name, snapshot, target: run.restore?.target, toSource }, "restore requested");
       return reply.code(202).send(run);
     },
   );

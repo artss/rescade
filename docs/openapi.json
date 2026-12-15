@@ -44,7 +44,15 @@
           },
           "target": {
             "type": "string",
-            "description": "`<restore dir>/<short id>`; the snapshot's paths are kept below it"
+            "description": "`<restore dir>/<short id>`, the snapshot's paths kept below it; for a restore into a source, `/` (files) or `user@host:port`"
+          },
+          "toSource": {
+            "type": "string",
+            "description": "The source restored into, instead of the restore directory"
+          },
+          "allowNonEmpty": {
+            "type": "boolean",
+            "description": "Whether the restore into a source may overwrite what is there"
           }
         },
         "required": [
@@ -873,12 +881,17 @@
           "restoreDir": {
             "type": "string",
             "description": "Where snapshots are restored (`<restoreDir>/<short id>`); absent = restore is off"
+          },
+          "restoreToSource": {
+            "type": "boolean",
+            "description": "Whether a restore may go into a source, over its files or databases (`--restore-to-source`)"
           }
         },
         "required": [
           "version",
           "startedAt",
-          "config"
+          "config",
+          "restoreToSource"
         ]
       },
       "ConfigFileInfo": {
@@ -2933,7 +2946,7 @@
     "/api/repos/{name}/snapshots/{id}/restore": {
       "post": {
         "summary": "Restore a snapshot, or some of its paths",
-        "description": "Starts a run that restores into `<restore dir>/<short id>` of the daemon (`--restore-dir`), keeping the snapshot's full paths below it; files already there are overwritten, nothing is deleted. The run waits for the repo's mutex, so backup and prune of the repo wait for it. Follow it as any run.",
+        "description": "Starts a run that restores into `<restore dir>/<short id>` of the daemon (`--restore-dir`), keeping the snapshot's full paths below it; files already there are overwritten, nothing is deleted. With `toSource` (only when the daemon runs with `--restore-to-source`) the snapshot goes back into that source instead: files to their paths within its include paths, database dumps loaded into its server; a target that holds anything is refused unless `allowNonEmpty`. The run waits for the repo's mutex, so backup and prune of the repo wait for it. Follow it as any run.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2949,6 +2962,18 @@
                       "pattern": "^/[^\\u0000]*$"
                     },
                     "description": "Absolute paths in the snapshot, directories with everything below; absent or empty = all"
+                  },
+                  "source": {
+                    "type": "string",
+                    "description": "The snapshot must be of this source; \"latest\" is its newest snapshot"
+                  },
+                  "toSource": {
+                    "type": "string",
+                    "description": "Restore into this source (of the snapshot's type), not the restore directory"
+                  },
+                  "allowNonEmpty": {
+                    "type": "boolean",
+                    "description": "With `toSource`: overwrite files or databases that hold something"
                   }
                 },
                 "additionalProperties": false
@@ -2968,12 +2993,12 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8,64}$"
+              "pattern": "^(?:latest|[0-9a-f]{8,64})$"
             },
             "in": "path",
             "name": "id",
             "required": true,
-            "description": "Snapshot id, full or at least 8 characters"
+            "description": "Snapshot id, full or at least 8 characters, or \"latest\" (of `source`, else of `toSource`)"
           }
         ],
         "responses": {
@@ -3018,7 +3043,7 @@
             }
           },
           "404": {
-            "description": "No such repo",
+            "description": "No such repo, source or snapshot",
             "content": {
               "application/json": {
                 "schema": {
@@ -3028,7 +3053,17 @@
             }
           },
           "409": {
-            "description": "Restore is not enabled on the daemon",
+            "description": "Restore (into a directory or into sources) is not enabled on the daemon, or the snapshot is of another type than the source",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "restic failed",
             "content": {
               "application/json": {
                 "schema": {
@@ -3039,6 +3074,16 @@
           },
           "503": {
             "description": "The daemon is stopping",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The repo did not answer in time",
             "content": {
               "application/json": {
                 "schema": {

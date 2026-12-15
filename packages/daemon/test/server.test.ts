@@ -25,7 +25,7 @@ const run: RunRecord = {
 };
 const restoreRun: RunRecord = {
   id: 8,
-  restore: { repo: "a", snapshot: "c8b33f97", paths: ["/home/f"], target: "/restore/c8b33f97" },
+  restore: { repo: "a", snapshot: "c8b33f97", paths: ["/home/f"], target: "/", toSource: "home", allowNonEmpty: true },
   trigger: "manual",
   status: "running",
   startedAt: 3000,
@@ -72,6 +72,7 @@ const status: DaemonStatus = {
     editable: true,
   },
   restoreDir: "/restore",
+  restoreToSource: true,
 };
 
 let dir: string;
@@ -395,6 +396,8 @@ describe("snapshots", () => {
 
 describe("restore", () => {
   const url = "/api/repos/a/snapshots/c8b33f97/restore";
+  /** The snapshot the fake repo has. */
+  const snapUrl = "/api/repos/a/snapshots/55555555/restore";
   const post = (body?: object, to = url) => call("POST", to, {}, body);
 
   it("starts a restore of the whole snapshot or of some paths", async () => {
@@ -424,6 +427,64 @@ describe("restore", () => {
     // Fastify drops unknown fields: the target is the daemon's to choose
     expect((await post({ target: "/elsewhere" })).status).toBe(202);
     expect(restoreRequests).toEqual([{ repo: "a", snapshot: "c8b33f97", paths: [] }]);
+  });
+
+  it("restores into a source of the snapshot's type, when the daemon allows it", async () => {
+    const on = await buildServer({ ...deps, runner: { ...deps.runner, restoreToSource: true } as unknown as ServerDeps["runner"] });
+    const post = async (body: object, to = snapUrl) => {
+      const res = await on.inject({ method: "POST", url: to, payload: body, headers: { host: HOST, authorization: `Bearer ${TOKEN}` } });
+      return { status: res.statusCode, body: res.json() as unknown };
+    };
+    try {
+      restoreRequests.length = 0;
+      expect((await post({ toSource: "home" })).status).toBe(202);
+      expect((await post({ toSource: "home", allowNonEmpty: true, paths: ["/home/f"] })).status).toBe(202);
+      // the snapshot is looked up: the run names it in full
+      expect(restoreRequests).toEqual([
+        { repo: "a", snapshot: SNAP, paths: [], toSource: "home", allowNonEmpty: false },
+        { repo: "a", snapshot: SNAP, paths: ["/home/f"], toSource: "home", allowNonEmpty: true },
+      ]);
+      expect(await post({ toSource: "db" })).toEqual({
+        status: 409,
+        body: { error: 'snapshot 55555555 is of type files, source "db" is postgres' },
+      });
+      expect(await post({ toSource: "nope" })).toEqual({ status: 404, body: { error: 'unknown source "nope"' } });
+      expect(await post({ toSource: "home" }, "/api/repos/a/snapshots/99999999/restore")).toEqual({
+        status: 404,
+        body: { error: 'no snapshot 99999999 in repo "a"' },
+      });
+      expect(restoreRequests).toHaveLength(2);
+    } finally {
+      await on.close();
+    }
+  });
+
+  it("refuses a restore into a source unless the daemon allows it, and allowNonEmpty without one", async () => {
+    const off = await buildServer({ ...deps, runner: { ...deps.runner, restoreToSource: false } as unknown as ServerDeps["runner"] });
+    try {
+      const res = await off.inject({
+        method: "POST",
+        url,
+        payload: { toSource: "home" },
+        headers: { host: HOST, authorization: `Bearer ${TOKEN}` },
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error).toMatch(/--restore-to-source or RESCADE_RESTORE_TO_SOURCE=1/);
+    } finally {
+      await off.close();
+    }
+    expect(await post({ allowNonEmpty: true })).toEqual({ status: 400, body: { error: "allowNonEmpty goes with toSource" } });
+  });
+
+  it("takes latest: the newest snapshot, of the named source when there is one", async () => {
+    restoreRequests.length = 0;
+    expect((await post({}, "/api/repos/a/snapshots/latest/restore")).status).toBe(202);
+    expect(restoreRequests).toEqual([{ repo: "a", snapshot: SNAP, paths: [] }]);
+    expect(await post({ source: "home" }, "/api/repos/a/snapshots/latest/restore")).toEqual({
+      status: 404,
+      body: { error: 'no snapshots of source "home" in repo "a"' },
+    });
+    expect(await post({ source: "home" }, snapUrl)).toEqual({ status: 404, body: { error: 'snapshot 55555555 is not of source "home"' } });
   });
 
   it("answers 409 when the daemon has no restore directory", async () => {

@@ -37,11 +37,15 @@ rescade run --local <cascade> [--config-dir <path>] [--restic <path>] [--pg-bin-
 | `rescade repos` | repo state and which runs hold them |
 | `rescade snapshots <repo>` | snapshots of a repo, newest first |
 | `rescade ls <repo> <snapshot> [path]` | what is in a directory of a snapshot (default `/`) |
-| `rescade restore <repo> <snapshot> [path...] [--detach]` | restore the snapshot, or only these paths, into `<restore dir>/<short id>/` |
+| `rescade restore <repo> <snapshot\|latest> [path...] [--source <name>] [--detach]` | restore the snapshot, or only these paths, into `<restore dir>/<short id>/` |
+| `rescade restore <repo> <snapshot\|latest> [path...] --to-source <name> --yes [--allow-non-empty]` | restore into the source itself: files in place, databases into its server ([how](../guide/restore#restoring-into-the-source)) |
 | `rescade reload` | make the daemon reread its config, as SIGHUP does |
 | `rescade notify-test <name>` | send a test message through a notification |
 
-`--detach` only starts the run and prints its id.
+`--detach` only starts the run and prints its id. For `restore`: `--source` names the source the snapshot must be
+of (and whose newest snapshot `latest` is), `--to-source` the source to restore into (`latest` is then its newest
+snapshot unless `--source` says otherwise), `--yes` confirms that, and `--allow-non-empty` lets it overwrite files or
+databases that hold something.
 
 ## Options
 
@@ -62,6 +66,6 @@ rescade run --local <cascade> [--config-dir <path>] [--restic <path>] [--pg-bin-
 | `validate` | 0 valid, 1 errors in the config (with `--online` also: a source failed its check), 2 bad usage |
 | `run` | 0 success, 3 warning, 1 failed, interrupted or config errors, 130 cancelled, 75 skipped (repos busy or the cascade already running), 2 bad usage |
 | `rerun` | as `run`; 1 also when the run cannot be rerun |
-| `restore` | 0 success, 1 failed or interrupted, 130 cancelled, 2 bad usage |
+| `restore` | 0 success, 3 warning, 1 failed or interrupted, 130 cancelled, 2 bad usage |
 | `reload` | 0 reloaded, 1 errors in the new config (the daemon keeps the old one) or no connection |
 | the others | 0 done, 1 error from the daemon or no connection, 2 bad usage |

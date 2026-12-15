@@ -1,5 +1,6 @@
 import type { Retention } from "../config/types.js";
 import { execRestic, forgetDryRunArgs, forgetIdsArgs, forgetSourceArgs, type ResticContext } from "../restic/restic.js";
+import { snapshotSource } from "../restic/snapshots.js";
 import { fromProcess, type Outcome, type StepLog } from "./output.js";
 
 interface Listed {
@@ -7,11 +8,7 @@ interface Listed {
   tags?: string[] | null;
 }
 
-const SOURCE_TAG = /^source:(.+)$/;
-
-/** The source of a snapshot by its `source:` tag; undefined for snapshots made before the tags or by hand. */
-export const snapshotSource = (tags: readonly string[] | null | undefined): string | undefined =>
-  tags?.map((t) => SOURCE_TAG.exec(t)?.[1]).find((s) => s !== undefined);
+export { snapshotSource };
 
 /** IDs restic would remove, from `forget --dry-run --json` (groups with `remove: null` when none). */
 export function removedIds(output: string): string[] {

@@ -420,6 +420,7 @@ describe("reload and stop", () => {
       version: expect.stringMatching(/^\d+\.\d+\.\d+/),
       startedAt: expect.any(Number),
       config: { path: configFile, loadedAt: before.startedAt, editable: false },
+      restoreToSource: false,
     });
 
     await writeFile(configFile, configYaml("  weekly:\n    steps:\n      - check: { repo: a }\n"));

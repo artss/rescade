@@ -152,7 +152,7 @@ describe("with real restic", () => {
     const restoreDir = path.join(dir, "restore");
     await mkdir(restoreDir);
     const target = path.join(restoreDir, id.slice(0, 8));
-    const restore = (paths: string[]) => runRestore(cfg, restoreStep({ repo: "c", snapshot: id.slice(0, 8), paths }, restoreDir), { restic: RESTIC, env });
+    const restore = (paths: string[]) => runRestore(cfg, restoreStep({ repo: "c", snapshot: id.slice(0, 8), paths }, { restoreDir }), { restic: RESTIC, env });
     const files = async () =>
       (await readdir(target, { recursive: true, withFileTypes: true }))
         .filter((e) => e.isFile())
@@ -184,7 +184,7 @@ describe("with real restic", () => {
       status: "failed",
       reason: expect.stringMatching(/has none of the given paths$/),
     });
-    const unknown = await runRestore(cfg, restoreStep({ repo: "c", snapshot: "0123456789abcdef" }, restoreDir), { restic: RESTIC, env });
+    const unknown = await runRestore(cfg, restoreStep({ repo: "c", snapshot: "0123456789abcdef" }, { restoreDir }), { restic: RESTIC, env });
     expect(unknown.reason).toMatch(/no matching ID found for prefix "0123456789abcdef"/);
   });
 
