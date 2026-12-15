@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { NAME_RE } from "./load.js";
-import { CascadeSchema, NotificationSchema, RepoSchema, SetSchema } from "./schema.js";
+import { CascadeSchema, NotificationSchema, RepoSchema, SourceSchema } from "./schema.js";
 import { ACTIONS, BackupBody, CheckBody, CopyBody, PruneBody, RetainBody, RunBody } from "./steps.js";
 
 /** A JSON Schema (draft 2020-12) as a plain object. */
@@ -29,13 +29,14 @@ const DESCRIPTIONS: Record<string, string> = {
   "repos.*.retention.within": 'Keep all snapshots within this time of the latest, e.g. "2y6m", "30d"',
   "repos.*.env": "Environment for restic on this repo: backend keys and tokens, values as ${VAR}",
   "repos.*.options": "Backend options, passed as -o key=value",
-  sets: "What to back up, by name",
-  "sets.*": "A backup set",
-  "sets.*.include": "Paths to back up",
-  "sets.*.exclude": "Patterns to leave out (restic --exclude); quote globs such as \"**/.cache\"",
-  "sets.*.tags": "Tags of the snapshots",
-  "sets.*.one-file-system": "Do not cross file system boundaries",
-  "sets.*.exclude-caches": "Leave out directories with a CACHEDIR.TAG",
+  sources: "What to back up, by name",
+  "sources.*": "A backup source",
+  "sources.*.type": "Kind of source; only files for now, which is the default",
+  "sources.*.include": "Paths to back up",
+  "sources.*.exclude": "Patterns to leave out (restic --exclude); quote globs such as \"**/.cache\"",
+  "sources.*.tags": "Tags of the snapshots",
+  "sources.*.one-file-system": "Do not cross file system boundaries",
+  "sources.*.exclude-caches": "Leave out directories with a CACHEDIR.TAG",
   cascades: "Steps run in order, on a schedule or by hand",
   "cascades.*": "A cascade",
   "cascades.*.group": "Heading the cascade is shown under in the web UI",
@@ -47,10 +48,10 @@ const DESCRIPTIONS: Record<string, string> = {
   "cascades.*.steps": "The steps; the first that fails stops the cascade",
   "cascades.*.steps.[]": "A step: one action and an optional name",
   "cascades.*.steps.[].name": "Name of the step in runs and logs",
-  "cascades.*.steps.[].backup": "restic backup of a set into a repo",
-  "cascades.*.steps.[].backup.set": "The set to back up",
+  "cascades.*.steps.[].backup": "restic backup of a source into a repo",
+  "cascades.*.steps.[].backup.source": "The source to back up",
   "cascades.*.steps.[].backup.repo": "The repo to back up into",
-  "cascades.*.steps.[].backup.tags": "Tags added to the set's own",
+  "cascades.*.steps.[].backup.tags": "Tags added to the source's own",
   "cascades.*.steps.[].retain": "restic forget by the repo's retention, without pruning",
   "cascades.*.steps.[].retain.repo": "The repo to forget snapshots in",
   "cascades.*.steps.[].prune": "restic prune: remove data no snapshot uses",
@@ -80,9 +81,9 @@ const DESCRIPTIONS: Record<string, string> = {
  * Fields that name another entry, by path as in DESCRIPTIONS, with the section the name is from. They get
  * `"x-ref": <section>`, so editors can offer the names; whether the entry exists is checked only by the loader.
  */
-const REFS: Record<string, "repos" | "sets" | "cascades"> = {
+const REFS: Record<string, "repos" | "sources" | "cascades"> = {
   "repos.*.from": "repos",
-  "cascades.*.steps.[].backup.set": "sets",
+  "cascades.*.steps.[].backup.source": "sources",
   "cascades.*.steps.[].backup.repo": "repos",
   "cascades.*.steps.[].retain.repo": "repos",
   "cascades.*.steps.[].prune.repo": "repos",
@@ -129,7 +130,7 @@ export function configJsonSchema(): JsonSchema {
   const section = <T extends z.ZodType>(entry: T) => z.record(z.string().regex(NAME_RE), entry).nullable().optional();
   const file = z.strictObject({
     repos: section(RepoSchema),
-    sets: section(SetSchema),
+    sources: section(SourceSchema),
     cascades: section(CascadeSchema.extend({ steps: z.array(step).min(1) })),
     notifications: section(NotificationSchema),
   });

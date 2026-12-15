@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DEFAULT_NOTIFY_EVENTS, NOTIFY_EVENTS, type BackupSet, type Cascade, type Notification, type Repo, type Retention } from "./types.js";
+import { DEFAULT_NOTIFY_EVENTS, NOTIFY_EVENTS, type BackupSource, type Cascade, type Notification, type Repo, type Retention } from "./types.js";
 
 /* ---------- durations ---------- */
 
@@ -85,18 +85,23 @@ export function normalizeRepo(v: z.output<typeof RepoSchema>): Repo {
   };
 }
 
-/* ---------- sets ---------- */
+/* ---------- sources ---------- */
 
-export const SetSchema = z.strictObject({
-  include: stringList.min(1, "a set needs at least one path in include"),
+/** Kinds of sources; only files for now, so `type` may be left out. */
+export const SOURCE_TYPES = ["files"] as const;
+
+export const SourceSchema = z.strictObject({
+  type: z.enum(SOURCE_TYPES, { error: `expected one of: ${SOURCE_TYPES.join(", ")}` }).optional(),
+  include: stringList.min(1, "a source needs at least one path in include"),
   exclude: stringList.optional(),
   tags: stringList.optional(),
   "one-file-system": z.boolean().optional(),
   "exclude-caches": z.boolean().optional(),
 });
 
-export function normalizeSet(v: z.output<typeof SetSchema>): BackupSet {
+export function normalizeSource(v: z.output<typeof SourceSchema>): BackupSource {
   return {
+    type: v.type ?? "files",
     include: v.include,
     exclude: v.exclude ?? [],
     tags: v.tags ?? [],

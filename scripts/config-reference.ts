@@ -4,7 +4,7 @@
 import { configJsonSchema, type JsonSchema } from "../packages/core/src/config/jsonschema.js";
 import { DURATION_RE } from "../packages/core/src/config/schema.js";
 
-const REF_NAMES: Record<string, string> = { repos: "repo", sets: "set", cascades: "cascade" };
+const REF_NAMES: Record<string, string> = { repos: "repo", sources: "source", cascades: "cascade" };
 
 /** The schema without its `null` alternative (a section may be left empty in YAML). */
 function nonNull(s: JsonSchema): JsonSchema {
@@ -43,7 +43,7 @@ function typeOf(s: JsonSchema, nested: Map<JsonSchema, string>): string {
       return "boolean";
     case "array": {
       const item = typeOf(s.items as JsonSchema, nested).replace(/^one of /, "");
-      return `list of ${item.replace(/^(repo|set|cascade|string) name$/, "$1 names").replace(/^string$/, "strings")}`;
+      return `list of ${item.replace(/^(repo|source|cascade|string) name$/, "$1 names").replace(/^string$/, "strings")}`;
     }
     case "object":
       return typeof s.additionalProperties === "object" ? "mapping of strings" : "mapping";
@@ -123,7 +123,7 @@ or \`run\`) and an optional \`name\`:
 
 \`\`\`yaml
 steps:
-  - backup: { set: home, repo: home-local }
+  - backup: { source: home, repo: home-local }
   - name: Dump databases
     run:
       command: [/usr/local/bin/dump-databases.sh]

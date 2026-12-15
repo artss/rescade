@@ -211,7 +211,7 @@ describe("Runner.restore", () => {
 
   it("waits for a repo held by a cascade; a later backup does not get ahead of it", async () => {
     const hold = holder(["a"]);
-    const { runner } = setup({ maintenance: { steps: [hold.step] }, daily: { steps: [{ type: "backup", set: "s", repo: "a", tags: [] }] } });
+    const { runner } = setup({ maintenance: { steps: [hold.step] }, daily: { steps: [{ type: "backup", source: "s", repo: "a", tags: [] }] } });
     const m = runner.trigger("maintenance", "manual");
     await until(() => runner.locks.holder("a") !== undefined, "maintenance to take repo a");
 
@@ -233,7 +233,7 @@ describe("Runner.restore", () => {
   });
 
   it("holds the repo while it runs, can be cancelled, and is interrupted when the daemon stops", async () => {
-    const daily: Cascade = { schedule: [], onBusy: "skip", steps: [{ type: "backup", set: "s", repo: "a", tags: [] }] };
+    const daily: Cascade = { schedule: [], onBusy: "skip", steps: [{ type: "backup", source: "s", repo: "a", tags: [] }] };
     const runner = new Runner(baseConfig({ daily }), {
       restic: FAKE_RESTIC,
       env: fake.env({ FAKE_RESTIC_HANG: "restore" }),

@@ -127,7 +127,7 @@ async function validate(argv: string[]): Promise<number> {
     const s = summarize(result.config)!;
     const w = warnings > 0 ? `, ${warnings} warning${warnings === 1 ? "" : "s"}` : "";
     console.log(
-      `ok: ${s.repos} repos, ${s.sets} sets, ${s.cascades} cascades${s.notifications > 0 ? `, ${s.notifications} notifications` : ""} from ${result.files.length} file${result.files.length === 1 ? "" : "s"}${w}`,
+      `ok: ${s.repos} repos, ${s.sources} sources, ${s.cascades} cascades${s.notifications > 0 ? `, ${s.notifications} notifications` : ""} from ${result.files.length} file${result.files.length === 1 ? "" : "s"}${w}`,
     );
     return 0;
   }
@@ -403,7 +403,7 @@ function summarize(config: Awaited<ReturnType<typeof loadConfig>>["config"]) {
   if (!config) return undefined;
   return {
     repos: Object.keys(config.repos).length,
-    sets: Object.keys(config.sets).length,
+    sources: Object.keys(config.sources).length,
     cascades: Object.keys(config.cascades).length,
     notifications: Object.keys(config.notifications).length,
   };

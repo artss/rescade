@@ -26,7 +26,7 @@ the config files; while a reload has failed, a warning stays on screen.
 ## Editing the config
 
 With `--config-edit` (`RESCADE_CONFIG_EDIT=1`) the Config page lists the config files (add, rename, delete) and
-edits them in a YAML editor with completion and descriptions of keys, and with names of repos, sets and cascades
+edits them in a YAML editor with completion and descriptions of keys, and with names of repos, sources and cascades
 offered where a field refers to one. While you type, what does not fit the file format is marked at once, and the
 daemon checks the unsaved changes (references, `${VAR}`, backends, cron) after a short pause.
 

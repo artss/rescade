@@ -8,7 +8,7 @@ cascades:
       - run:
           command: [/usr/local/bin/dump-databases.sh]
           timeout: 10m
-      - backup: { set: system, repo: system-local }
+      - backup: { source: system, repo: system-local }
       - retain: { repo: system-local }
       - check: { repo: system-local, read-data-subset: 5% }
       - copy: { from: system-local, to: system-i1 }
@@ -20,7 +20,7 @@ cascades:
     group: backups
     schedule: "0 */6 * * *"
     steps:
-      - backup: { set: home, repo: home-local }
+      - backup: { source: home, repo: home-local }
       - retain: { repo: home-local }
       - copy: { from: home-local, to: home-i1 }
       - retain: { repo: home-i1 }

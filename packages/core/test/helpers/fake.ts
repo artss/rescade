@@ -96,7 +96,7 @@ export function repo(p: string, extra: Partial<Repo> = {}): Repo {
   return { path: p, password: `pw-${path.basename(p)}`, env: {}, options: {}, ...extra };
 }
 
-/** a <- b (b is created from a), both with a retention policy; set "s"; cascades are added per test. */
+/** a <- b (b is created from a), both with a retention policy; source "s"; cascades are added per test. */
 export function baseConfig(cascades: Config["cascades"] = {}): Config {
   return {
     repos: {
@@ -104,7 +104,7 @@ export function baseConfig(cascades: Config["cascades"] = {}): Config {
       b: repo("sftp:host:/r/b", { from: "a", retention: { weekly: 4, within: "1y" } }),
       c: repo("/r/c"),
     },
-    sets: { s: { include: ["/etc", "/home"], exclude: ["**/venv"], tags: ["auto"], oneFileSystem: true, excludeCaches: false } },
+    sources: { s: { type: "files", include: ["/etc", "/home"], exclude: ["**/venv"], tags: ["auto"], oneFileSystem: true, excludeCaches: false } },
     cascades,
     notifications: {},
   };

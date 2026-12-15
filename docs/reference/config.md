@@ -52,16 +52,17 @@ What retain keeps (restic forget --keep-*); at least one field.
 | `yearly` | integer ≥ 0 |  | Keep the last N yearly snapshots. |
 | `within` | string |  | Keep all snapshots within this time of the latest, e.g. `2y6m`, `30d`. |
 
-## sets
+## sources
 
 What to back up, by name.
 
-### `sets.<name>`
+### `sources.<name>`
 
-A backup set.
+A backup source.
 
 | Key | Type | Required | Description |
 | --- | --- | --- | --- |
+| `type` | `files` |  | Kind of source; only files for now, which is the default. |
 | `include` | list of strings | yes | Paths to back up. |
 | `exclude` | list of strings |  | Patterns to leave out (restic --exclude); quote globs such as `**/.cache`. |
 | `tags` | list of strings |  | Tags of the snapshots. |
@@ -93,7 +94,7 @@ or `run`) and an optional `name`:
 
 ```yaml
 steps:
-  - backup: { set: home, repo: home-local }
+  - backup: { source: home, repo: home-local }
   - name: Dump databases
     run:
       command: [/usr/local/bin/dump-databases.sh]
@@ -105,13 +106,13 @@ steps:
 
 ### `backup`
 
-restic backup of a set into a repo.
+restic backup of a source into a repo.
 
 | Key | Type | Required | Description |
 | --- | --- | --- | --- |
-| `set` | set name | yes | The set to back up. |
+| `source` | source name | yes | The source to back up. |
 | `repo` | repo name | yes | The repo to back up into. |
-| `tags` | list of strings |  | Tags added to the set's own. |
+| `tags` | list of strings |  | Tags added to the source's own. |
 
 ### `retain`
 

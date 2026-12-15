@@ -41,8 +41,8 @@ repos:
     from: a
     retention: { weekly: 4 }
 `;
-const SETS = `
-sets:
+const SOURCES = `
+sources:
   s:
     include: [/etc]
 `;
@@ -52,24 +52,24 @@ cascades:
     group: nightly
     schedule: "0 */4 * * *"
     steps:
-      - backup: { set: s, repo: a }
+      - backup: { source: s, repo: a }
       - retain: { repo: a }
       - copy: { from: a, to: b }
 `;
 
 describe("loading", () => {
   it("loads and normalizes a valid config split over several files", async () => {
-    await write({ "00-repos.yaml": REPOS, "01-sets.yml": SETS, "02-cascades.yaml": CASCADE });
+    await write({ "00-repos.yaml": REPOS, "01-sources.yml": SOURCES, "02-cascades.yaml": CASCADE });
     const r = await load();
     expect(lines(r)).toEqual([]);
     expect(r.ok).toBe(true);
-    expect(r.files.map((f) => path.basename(f))).toEqual(["00-repos.yaml", "01-sets.yml", "02-cascades.yaml"]);
+    expect(r.files.map((f) => path.basename(f))).toEqual(["00-repos.yaml", "01-sources.yml", "02-cascades.yaml"]);
     const c = r.config!;
     expect(c.repos.a!.password).toBe("secret");
     expect(c.repos.b!.from).toBe("a");
     expect(c.repos.b!.group).toBe("offsite");
     expect(c.repos.a!.group).toBeUndefined();
-    expect(c.sets.s).toMatchObject({ include: ["/etc"], exclude: [], oneFileSystem: false });
+    expect(c.sources.s).toMatchObject({ include: ["/etc"], exclude: [], oneFileSystem: false });
     expect(c.cascades.c).toMatchObject({ group: "nightly", schedule: ["0 */4 * * *"], onBusy: "skip" });
     expect(c.cascades.c!.steps.map((s) => s.type)).toEqual(["backup", "retain", "copy"]);
     expect(r.referencedEnv).toEqual(["PW"]);
@@ -80,7 +80,7 @@ describe("loading", () => {
     await write({
       "a.yaml": "repos:\n  a: { path: /a, password: x, retention: { daily: 1 } }\n",
       "b.yaml": "repos:\n  b: { path: /b, password: x }\n",
-      "c.yaml": SETS,
+      "c.yaml": SOURCES,
     });
     const r = await load();
     expect(r.ok).toBe(true);
@@ -88,7 +88,7 @@ describe("loading", () => {
   });
 
   it("accepts a single file as the path", async () => {
-    await write({ "only.yaml": REPOS + SETS + CASCADE });
+    await write({ "only.yaml": REPOS + SOURCES + CASCADE });
     const r = await loadConfig({ path: path.join(dir, "only.yaml"), env: { PW: "x" } });
     expect(lines(r)).toEqual([]);
     expect(r.ok).toBe(true);
@@ -96,7 +96,7 @@ describe("loading", () => {
 
   it("ignores non-yaml, hidden and backup files", async () => {
     await write({
-      "00.yaml": REPOS + SETS + CASCADE,
+      "00.yaml": REPOS + SOURCES + CASCADE,
       "notes.txt": "not yaml: [",
       ".hidden.yaml": "garbage: [",
       "old.yaml~": "garbage: [",
@@ -107,7 +107,7 @@ describe("loading", () => {
   });
 
   it("tolerates empty and comment-only files", async () => {
-    await write({ "00.yaml": "", "01.yaml": "# nothing here\n", "02.yaml": REPOS + SETS + CASCADE });
+    await write({ "00.yaml": "", "01.yaml": "# nothing here\n", "02.yaml": REPOS + SOURCES + CASCADE });
     expect((await load()).ok).toBe(true);
   });
 
@@ -130,7 +130,7 @@ describe("yaml problems", () => {
   });
 
   it("explains unquoted glob patterns", async () => {
-    await write({ "bad.yaml": "sets:\n  p:\n    include: [/x]\n    exclude:\n      - **/venv\n" });
+    await write({ "bad.yaml": "sources:\n  p:\n    include: [/x]\n    exclude:\n      - **/venv\n" });
     const r = await load();
     expect(r.ok).toBe(false);
     expect(lines(r).join("\n")).toMatch(/bad\.yaml:5:9: error: .*wrap it in quotes/);
@@ -161,8 +161,8 @@ describe("yaml problems", () => {
     await write({ "a.yaml": "reops: {}\n", "b.yaml": "- just\n- a list\n" });
     const r = await load();
     expect(lines(r)).toEqual([
-      'a.yaml:1:1: error: unknown top-level key "reops" (expected: repos, sets, cascades, notifications)',
-      "b.yaml:1:1: error: top level must be a mapping with the sections: repos, sets, cascades, notifications",
+      'a.yaml:1:1: error: unknown top-level key "reops" (expected: repos, sources, cascades, notifications)',
+      "b.yaml:1:1: error: top level must be a mapping with the sections: repos, sources, cascades, notifications",
     ]);
   });
 });
@@ -182,7 +182,7 @@ describe("merging", () => {
   it("allows the same name in different sections", async () => {
     await write({
       "00.yaml":
-        "repos:\n  x: { path: /a, password: p }\nsets:\n  x: { include: [/e] }\ncascades:\n  x:\n    steps:\n      - backup: { set: x, repo: x }\n",
+        "repos:\n  x: { path: /a, password: p }\nsources:\n  x: { include: [/e] }\ncascades:\n  x:\n    steps:\n      - backup: { source: x, repo: x }\n",
     });
     expect((await load()).ok).toBe(true);
   });
@@ -230,7 +230,7 @@ describe("schema errors", () => {
 
   it("reports errors in several entries in one run", async () => {
     await write({
-      "00.yaml": "repos:\n  a: { path: /a }\n  b: { password: x }\nsets:\n  s: { include: [] }\n",
+      "00.yaml": "repos:\n  a: { path: /a }\n  b: { password: x }\nsources:\n  s: { include: [] }\n",
     });
     const r = await load();
     expect(r.diagnostics.filter((d) => d.severity === "error")).toHaveLength(3);
@@ -270,10 +270,10 @@ describe("environment variables", () => {
   it("expands inside lists and nested maps, but not keys", async () => {
     await write({
       "00.yaml":
-        "repos:\n  a:\n    path: /a\n    password: x\n    env: { '${KEY}': '${VAL}' }\nsets:\n  s: { include: ['${DIR}'] }\n",
+        "repos:\n  a:\n    path: /a\n    password: x\n    env: { '${KEY}': '${VAL}' }\nsources:\n  s: { include: ['${DIR}'] }\n",
     });
     const r = await load({ DIR: "/srv", VAL: "v" });
-    expect(r.config!.sets.s!.include).toEqual(["/srv"]);
+    expect(r.config!.sources.s!.include).toEqual(["/srv"]);
     expect(lines(r)).toEqual([]);
     expect(r.config!.repos.a!.env).toEqual({ "${KEY}": "v" });
   });
@@ -286,23 +286,23 @@ describe("environment variables", () => {
 });
 
 describe("cross-references", () => {
-  const base = REPOS + SETS;
+  const base = REPOS + SOURCES;
 
-  it("flags unknown sets and repos in steps with their position", async () => {
+  it("flags unknown sources and repos in steps with their position", async () => {
     await write({
       "00.yaml":
         base +
-        "cascades:\n  c:\n    steps:\n      - backup: { set: nope, repo: a }\n      - retain: { repo: zzz }\n",
+        "cascades:\n  c:\n    steps:\n      - backup: { source: nope, repo: a }\n      - retain: { repo: zzz }\n",
     });
     const r = await load();
     expect(lines(r).map((l) => l.replace(/^00\.yaml:/, ""))).toEqual([
-      expect.stringMatching(/^\d+:\d+: error: unknown set "nope"$/),
+      expect.stringMatching(/^\d+:\d+: error: unknown source "nope"$/),
       expect.stringMatching(/^\d+:\d+: error: unknown repo "zzz"$/),
     ]);
   });
 
   it("allows a cascade to refer to repos defined in another file", async () => {
-    await write({ "00.yaml": REPOS, "01.yaml": SETS, "02.yaml": CASCADE });
+    await write({ "00.yaml": REPOS, "01.yaml": SOURCES, "02.yaml": CASCADE });
     expect((await load()).ok).toBe(true);
   });
 
@@ -439,7 +439,7 @@ repos:
     password: p
     from: a
     env: ${bEnv}
-${bOptions}sets:
+${bOptions}sources:
   s: { include: [/x] }
 cascades:
   c:
@@ -486,7 +486,7 @@ cascades:
 });
 
 describe("cascades", () => {
-  const head = REPOS + SETS;
+  const head = REPOS + SOURCES;
 
   it("rejects bad cron expressions and time zones", async () => {
     await write({
@@ -541,7 +541,7 @@ describe("cascades", () => {
 });
 
 describe("notifications", () => {
-  const head = REPOS + SETS + CASCADE;
+  const head = REPOS + SOURCES + CASCADE;
   const URL_TG = "telegram://123456:ABC-def_1@telegram?chats=-100:12";
 
   it("reads a shoutrrr URL with defaults and merges notifications across files", async () => {
@@ -590,13 +590,13 @@ describe("notifications", () => {
 });
 
 describe("steps", () => {
-  const head = REPOS + SETS;
+  const head = REPOS + SOURCES;
   const cascade = (steps: string) => head + "cascades:\n  c:\n    steps:\n" + steps;
 
   it("requires exactly one action", async () => {
     await write({
       "00.yaml": cascade(
-        "      - {}\n      - { backup: { set: s, repo: a }, retain: { repo: a } }\n      - just a string\n      - { name: lonely }\n",
+        "      - {}\n      - { backup: { source: s, repo: a }, retain: { repo: a } }\n      - just a string\n      - { name: lonely }\n",
       ),
     });
     const r = await load();
@@ -608,7 +608,7 @@ describe("steps", () => {
 
   it("reports typos in action names and fields", async () => {
     await write({
-      "00.yaml": cascade("      - backups: { set: s, repo: a }\n      - backup: { set: s, repo: a, rpeo: a }\n"),
+      "00.yaml": cascade("      - backups: { source: s, repo: a }\n      - backup: { source: s, repo: a, rpeo: a }\n"),
     });
     const r = await load();
     const text = lines(r).join("\n");
@@ -620,7 +620,7 @@ describe("steps", () => {
     await write({ "00.yaml": cascade("      - backup: { repo: a }\n      - copy: { from: a }\n      - retain: {}\n") });
     const r = await load();
     const text = lines(r).join("\n");
-    expect(text).toMatch(/missing required field "set"/);
+    expect(text).toMatch(/missing required field "source"/);
     expect(text).toMatch(/missing required field "to"/);
     expect(text).toMatch(/missing required field "repo"/);
   });
@@ -629,7 +629,7 @@ describe("steps", () => {
     await write({
       "00.yaml": cascade(
         [
-          "      - backup: { set: s, repo: a, tags: [nightly] }",
+          "      - backup: { source: s, repo: a, tags: [nightly] }",
           "      - { name: tidy, retain: { repo: a } }",
           "      - prune: { repo: a, max-unused: 5% }",
           "      - check: { repo: a, read-data-subset: 5% }",
@@ -641,7 +641,7 @@ describe("steps", () => {
     const r = await load();
     expect(lines(r)).toEqual([]);
     expect(r.config!.cascades.c!.steps).toEqual([
-      { type: "backup", name: undefined, set: "s", repo: "a", tags: ["nightly"] },
+      { type: "backup", name: undefined, source: "s", repo: "a", tags: ["nightly"] },
       { type: "retain", name: "tidy", repo: "a" },
       { type: "prune", name: undefined, repo: "a", maxUnused: "5%" },
       { type: "check", name: undefined, repo: "a", readDataSubset: "5%" },
@@ -714,10 +714,10 @@ describe("steps", () => {
 });
 
 describe("misc", () => {
-  it("parses extra repo and set options", async () => {
+  it("parses extra repo and source options", async () => {
     await write({
       "00.yaml":
-        "repos:\n  a:\n    path: s3:x/y\n    password: p\n    env: { AWS_ACCESS_KEY_ID: k, N: 5 }\n    options: { s3.region: eu-west-1 }\n    retention: { last: 3, within: 1y6m }\nsets:\n  s:\n    include: [/x]\n    tags: [t]\n    one-file-system: true\n    exclude-caches: true\n",
+        "repos:\n  a:\n    path: s3:x/y\n    password: p\n    env: { AWS_ACCESS_KEY_ID: k, N: 5 }\n    options: { s3.region: eu-west-1 }\n    retention: { last: 3, within: 1y6m }\nsources:\n  s:\n    include: [/x]\n    tags: [t]\n    one-file-system: true\n    exclude-caches: true\n",
     });
     const r = await load();
     expect(lines(r)).toEqual([]);
@@ -726,7 +726,27 @@ describe("misc", () => {
       options: { "s3.region": "eu-west-1" },
       retention: { last: 3, within: "1y6m" },
     });
-    expect(r.config!.sets.s).toMatchObject({ tags: ["t"], oneFileSystem: true, excludeCaches: true });
+    expect(r.config!.sources.s).toMatchObject({ type: "files", tags: ["t"], oneFileSystem: true, excludeCaches: true });
+  });
+
+  it("takes the type of a source, files by default, and rejects other types", async () => {
+    await write({ "00.yaml": "sources:\n  a: { type: files, include: [/a] }\n  b: { include: [/b] }\n" });
+    const r = await load();
+    expect(lines(r)).toEqual([]);
+    expect(r.config!.sources.a!.type).toBe("files");
+    expect(r.config!.sources.b!.type).toBe("files");
+
+    await write({ "00.yaml": "sources:\n  a: { type: postgres, include: [/a] }\n" });
+    expect(lines(await load())).toEqual([expect.stringMatching(/^00\.yaml:2:\d+: error: expected one of: files$/)]);
+  });
+
+  it("tells that sets and set are called sources and source now", async () => {
+    await write({
+      "00.yaml": REPOS + "sets:\n  s: { include: [/x] }\ncascades:\n  c:\n    steps:\n      - backup: { set: s, repo: a }\n",
+    });
+    const text = lines(await load()).join("\n");
+    expect(text).toMatch(/error: "sets" is now called "sources"/);
+    expect(text).toMatch(/error: "set" is now called "source"/);
   });
 
   it("does not return a config when there are errors", async () => {
@@ -752,7 +772,7 @@ describe("JSON Schema for editors", () => {
     const { configJsonSchema } = await import("../src/index.js");
     const s = configJsonSchema() as any;
     expect(s.additionalProperties).toBe(false);
-    expect(Object.keys(s.properties)).toEqual(["repos", "sets", "cascades", "notifications"]);
+    expect(Object.keys(s.properties)).toEqual(["repos", "sources", "cascades", "notifications"]);
     const repo = s.properties.repos.anyOf[0].additionalProperties;
     expect(repo.required).toEqual(["path", "password"]);
     expect(repo.properties.path.description).toContain("restic");
@@ -761,14 +781,14 @@ describe("JSON Schema for editors", () => {
     const steps = cascade.properties.steps.items.anyOf;
     expect(steps.map((a: any) => a.required)).toEqual([["backup"], ["retain"], ["prune"], ["check"], ["copy"], ["run"]]);
     expect(steps[5].properties.run.properties.command.anyOf).toHaveLength(2);
-    expect(steps[0].properties.backup.properties.set.description).toBe("The set to back up");
+    expect(steps[0].properties.backup.properties.source.description).toBe("The source to back up");
   });
 
   it("marks the fields that name another entry with the section the name is from", async () => {
     const { configJsonSchema } = await import("../src/index.js");
     const s = configJsonSchema() as any;
     const steps = s.properties.cascades.anyOf[0].additionalProperties.properties.steps.items.anyOf;
-    expect(steps[0].properties.backup.properties.set["x-ref"]).toBe("sets");
+    expect(steps[0].properties.backup.properties.source["x-ref"]).toBe("sources");
     expect(steps[0].properties.backup.properties.repo["x-ref"]).toBe("repos");
     expect(steps[0].properties.backup.properties.tags.items["x-ref"]).toBeUndefined();
     expect(steps[4].properties.copy.properties.to["x-ref"]).toBe("repos");

@@ -20,8 +20,8 @@ export interface JsonSchema {
   "x-ref"?: RefSection;
 }
 
-export type RefSection = "repos" | "sets" | "cascades";
-const REF_SECTIONS: RefSection[] = ["repos", "sets", "cascades"];
+export type RefSection = "repos" | "sources" | "cascades";
+const REF_SECTIONS: RefSection[] = ["repos", "sources", "cascades"];
 
 /** Entry names by section, in the order they appear. */
 export type Names = Partial<Record<RefSection, string[]>>;
@@ -238,7 +238,7 @@ export function contextAt(text: string, pos: number): Context | undefined {
   let path = m[2] ? [...blockPath(lines, indent), "[]"] : blockPath(lines, indent);
   let rest = m[3]!;
 
-  // inside a flow mapping on this line: `backup: { set: home, re`
+  // inside a flow mapping on this line: `backup: { source: home, re`
   const stack: string[] = [];
   let segment = 0;
   let quote: string | undefined;

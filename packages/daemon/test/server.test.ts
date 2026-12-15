@@ -89,7 +89,7 @@ beforeAll(async () => {
 repos:
   a: { path: "rest:https://user:secret@host/a", password: pw, retention: { daily: 7, within: 1m } }
   b: { path: /r/b, password: pw, from: a, group: offsite }
-sets:
+sources:
   home: { include: [/home] }
   docs:
     include: [/srv/docs, /srv/wiki]
@@ -106,13 +106,13 @@ cascades:
     on-busy: wait
     wait-timeout: 10m
     steps:
-      - backup: { set: home, repo: a }
+      - backup: { source: home, repo: a }
   full:
     steps:
       - name: dump
         run: { command: [/bin/dump, --all], cwd: /tmp, env: { PGPASSWORD: hunter2 }, timeout: 5m, lock: [a] }
       - run: { command: "echo done", shell: true }
-      - backup: { set: docs, repo: b, tags: [srv, nightly] }
+      - backup: { source: docs, repo: b, tags: [srv, nightly] }
       - retain: { repo: a }
       - prune: { repo: a, max-unused: 5% }
       - check: { repo: a, read-data-subset: 1/10 }
@@ -275,7 +275,7 @@ describe("response schemas", () => {
         type: "backup",
         label: "backup docs -> b",
         name: null,
-        set: "docs",
+        source: "docs",
         repo: "b",
         include: ["/srv/docs", "/srv/wiki"],
         exclude: ["**/.cache"],
@@ -472,15 +472,15 @@ describe("config files", () => {
     expect(file.body).toEqual({ name: "a.yaml", content: "repos: {}\n", version: versionOf("repos: {}\n") });
 
     await chmod(path.join(configDir(), "a.yaml"), 0o640);
-    const written = await checked("PUT", "/api/config/files/a.yaml", { content: "sets: {}\n", version: file.body.version });
-    expect(written.body.file).toEqual({ name: "a.yaml", version: versionOf("sets: {}\n") });
-    expect(await readFile(path.join(configDir(), "a.yaml"), "utf8")).toBe("sets: {}\n");
+    const written = await checked("PUT", "/api/config/files/a.yaml", { content: "sources: {}\n", version: file.body.version });
+    expect(written.body.file).toEqual({ name: "a.yaml", version: versionOf("sources: {}\n") });
+    expect(await readFile(path.join(configDir(), "a.yaml"), "utf8")).toBe("sources: {}\n");
     // the mode stays, no temporary file is left
     expect((await stat(path.join(configDir(), "a.yaml"))).mode & 0o777).toBe(0o640);
     expect((await readdir(configDir())).sort()).toEqual([".hidden.yaml", "a.yaml", "notes.txt"]);
 
     const renamed = await checked("POST", "/api/config/files/a.yaml/rename", { to: "b.yml" });
-    expect(renamed.body).toEqual({ file: { name: "b.yml", version: versionOf("sets: {}\n") }, reload });
+    expect(renamed.body).toEqual({ file: { name: "b.yml", version: versionOf("sources: {}\n") }, reload });
     expect((await call("GET", "/api/config/files/a.yaml")).status).toBe(404);
 
     expect(await checked("DELETE", `/api/config/files/b.yml?version=${versionOf("other")}`)).toEqual({
@@ -526,9 +526,9 @@ describe("config files", () => {
         files: [{ name: "single.yaml", size: 10, modifiedAt: expect.any(Number) }],
       });
       expect((await req("GET", "/api/config/files/outside.yaml")).status).toBe(404);
-      const write = await req("PUT", "/api/config/files/single.yaml", { content: "sets: {}\n", version: versionOf("repos: {}\n") });
+      const write = await req("PUT", "/api/config/files/single.yaml", { content: "sources: {}\n", version: versionOf("repos: {}\n") });
       expect(write.status).toBe(200);
-      expect(await readFile(single, "utf8")).toBe("sets: {}\n");
+      expect(await readFile(single, "utf8")).toBe("sources: {}\n");
       expect((await req("PUT", "/api/config/files/new.yaml", { content: "" })).body.error).toMatch(/single file .* cannot be added/);
       expect((await req("DELETE", "/api/config/files/single.yaml")).status).toBe(409);
       expect((await req("POST", "/api/config/files/single.yaml/rename", { to: "x.yaml" })).status).toBe(409);

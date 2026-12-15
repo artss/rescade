@@ -10,16 +10,16 @@ import {
   CascadeSchema,
   NotificationSchema,
   RepoSchema,
-  SetSchema,
+  SourceSchema,
   TELEGRAM_KEYS,
   normalizeCascadeHeader,
   normalizeNotification,
   normalizeRepo,
-  normalizeSet,
+  normalizeSource,
 } from "./schema.js";
 import { checkSemantics, type CascadeDraft, type Section } from "./semantic.js";
 import { validateStep } from "./steps.js";
-import type { BackupSet, Cascade, Config, Notification, Repo } from "./types.js";
+import type { BackupSource, Cascade, Config, Notification, Repo } from "./types.js";
 
 export interface LoadOptions {
   /** A directory of *.yaml / *.yml files, or a single YAML file. */
@@ -57,8 +57,8 @@ export interface LoadResult {
   origins: Record<string, Origin>;
 }
 
-const SECTIONS: readonly Section[] = ["repos", "sets", "cascades", "notifications"];
-const SINGULAR: Record<Section, string> = { repos: "repo", sets: "set", cascades: "cascade", notifications: "notification" };
+const SECTIONS: readonly Section[] = ["repos", "sources", "cascades", "notifications"];
+const SINGULAR: Record<Section, string> = { repos: "repo", sources: "source", cascades: "cascade", notifications: "notification" };
 export const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 interface Entry {
@@ -143,7 +143,9 @@ export async function loadConfig(options: LoadOptions): Promise<LoadResult> {
     }
 
     for (const key of Object.keys(data)) {
-      if (!(SECTIONS as readonly string[]).includes(key)) {
+      if (key === "sets") {
+        add("error", '"sets" is now called "sources" (and "set" in backup steps "source")', src, locate(src, [key], "key"));
+      } else if (!(SECTIONS as readonly string[]).includes(key)) {
         add("error", `unknown top-level key "${key}" (expected: ${SECTIONS.join(", ")})`, src, locate(src, [key], "key"));
       }
     }
@@ -187,9 +189,9 @@ export async function loadConfig(options: LoadOptions): Promise<LoadResult> {
   };
 
   const declaredRepos = new Set<string>();
-  const declaredSets = new Set<string>();
+  const declaredSources = new Set<string>();
   const repos = new Map<string, Repo>();
-  const sets = new Map<string, BackupSet>();
+  const sources = new Map<string, BackupSource>();
   const cascades = new Map<string, CascadeDraft>();
   const declaredCascades = new Set<string>();
   const notifications = new Map<string, Notification>();
@@ -207,11 +209,11 @@ export async function loadConfig(options: LoadOptions): Promise<LoadResult> {
         issues.forEach(({ severity, ...i }) => reportIssue(entry, i, severity));
         if (!issues.some((i) => i.severity === "error")) repos.set(name, repo);
       }
-    } else if (section === "sets") {
-      declaredSets.add(name);
-      const r = SetSchema.safeParse(raw);
+    } else if (section === "sources") {
+      declaredSources.add(name);
+      const r = SourceSchema.safeParse(raw);
       if (!r.success) fromZod(r.error, [], raw).forEach((i) => reportIssue(entry, i));
-      else sets.set(name, normalizeSet(r.data));
+      else sources.set(name, normalizeSource(r.data));
     } else if (section === "notifications") {
       const old = isPlainObject(raw) ? TELEGRAM_KEYS.find((k) => k in raw) : undefined;
       if (old !== undefined) {
@@ -249,7 +251,7 @@ export async function loadConfig(options: LoadOptions): Promise<LoadResult> {
 
   /* ---- 3. checks that look across entries ---- */
 
-  checkSemantics({ declaredRepos, declaredSets, declaredCascades, repos, cascades, notifications }, (section, name, p, message, severity = "error", at) => {
+  checkSemantics({ declaredRepos, declaredSources, declaredCascades, repos, cascades, notifications }, (section, name, p, message, severity = "error", at) => {
     const entry = entries.get(`${section}/${name}`);
     if (entry) reportIssue(entry, { path: p, message, ...(at ? { at } : {}) }, severity);
   });
@@ -280,7 +282,7 @@ export async function loadConfig(options: LoadOptions): Promise<LoadResult> {
     }
     result.config = {
       repos: Object.fromEntries(repos),
-      sets: Object.fromEntries(sets),
+      sources: Object.fromEntries(sources),
       cascades: cascadesOut,
       notifications: Object.fromEntries(notifications),
     };

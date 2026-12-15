@@ -94,7 +94,7 @@ repos:
     password: ${HOME_LOCAL_PASSWORD}
     retention: { hourly: 24, daily: 7, weekly: 4, monthly: 12 }
 
-sets:
+sources:
   home:
     include: [/host/home, /host/etc]
     exclude:
@@ -105,7 +105,7 @@ cascades:
   home:
     schedule: "0 */6 * * *"
     steps:
-      - backup: { set: home, repo: home-local }
+      - backup: { source: home, repo: home-local }
       - retain: { repo: home-local }
 
   maintenance:
