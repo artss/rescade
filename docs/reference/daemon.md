@@ -12,12 +12,14 @@ its variable. The Docker image sets the ones marked "image".
 | `--config-edit` | `RESCADE_CONFIG_EDIT=1` | off | let the web interface read and change the config files ([why it is off](../guide/web-ui#editing-the-config)) |
 | `--data-dir <path>` | `RESCADE_DATA_DIR` | `/var/lib/rescade` | the history database `rescade.db` |
 | `--restore-dir <path>` | `RESCADE_RESTORE_DIR` | unset: restore is off | where snapshots are [restored](../guide/restore) to; created if missing |
+| `--restore-to-source` | `RESCADE_RESTORE_TO_SOURCE=1` | off | let restore put snapshots back into their sources, over their files and databases ([restore](../guide/restore#restoring-into-the-source)) |
 | `--token-file <path>` | `RESCADE_TOKEN_FILE` | `/etc/rescade/token` (image: `/run/secrets/rescade_token`) | the API token |
 | | `RESCADE_TOKEN` | | the API token itself, instead of a file |
 | `--restic <path>` | `RESCADE_RESTIC` | `restic` from `PATH` | the restic binary |
+| `--pg-bin-dir <path>` | `RESCADE_PG_BIN_DIR` | `PATH` | the directory of `psql`, `pg_dump` and `pg_dumpall`, for postgres sources |
 | `--shoutrrr <path>` | `RESCADE_SHOUTRRR` | `shoutrrr` from `PATH` | the shoutrrr binary, for [notifications](../guide/notifications) |
 | `--log-level <level>` | `RESCADE_LOG_LEVEL` | `info` | `trace`, `debug`, `info`, `warn`, `error` |
-| | `RESCADE_REPO_CHECK_TIMEOUT` | `2m` | how long to wait for a repo to answer `restic cat config` |
+| | `RESCADE_REPO_CHECK_TIMEOUT` | `2m` | how long to wait for a repo to answer `restic cat config`, and for a source's check |
 | | `RESCADE_HISTORY_RETENTION` | `180d` | how long to keep finished runs; `0` = forever |
 | | `RESCADE_LOG_RETENTION` | `30d` | how long to keep the log lines of finished runs; `0` = as long as the run |
 | | `RESCADE_ALLOWED_HOSTS` | unset: any | `Host` header values to accept, comma-separated |

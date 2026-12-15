@@ -69,7 +69,7 @@ describe("cascades and runs", () => {
     expect(screen.queryByTestId("log-0")).toBeNull();
     fireEvent.click(step);
     expect(step.getAttribute("aria-expanded")).toBe("true");
-    await waitFor(() => expect(screen.getByTestId("log-0").textContent).toContain("Applying Policy: keep 7 daily snapshots"), wait);
+    await waitFor(() => expect(screen.getByTestId("log-0").textContent).toContain("no snapshots to forget"), wait);
     fireEvent.click(step);
     expect(screen.queryByTestId("log-0")).toBeNull();
   });

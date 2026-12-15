@@ -67,6 +67,61 @@ export const SNAPSHOT_ID = /^[0-9a-f]{8,64}$/;
 export const snapshotsArgs = (): string[] => ["snapshots", "--json", "--retry-lock", BROWSE_RETRY_LOCK];
 export const lsArgs = (id: string, dir: string): string[] => ["ls", "--json", "--retry-lock", BROWSE_RETRY_LOCK, "--", id, dir];
 
+const SOURCE_TAG = /^source:(.+)$/;
+const TYPE_TAG = /^type:(.+)$/;
+
+/** The source of a snapshot by its `source:` tag; undefined for snapshots made before the tags or by hand. */
+export const snapshotSource = (tags: readonly string[] | null | undefined): string | undefined =>
+  tags?.map((t) => SOURCE_TAG.exec(t)?.[1]).find((s) => s !== undefined);
+
+/** The source type of a snapshot by its `type:` tag; snapshots without one are files (made before the tags). */
+export const snapshotKind = (tags: readonly string[] | null | undefined): string =>
+  tags?.map((t) => TYPE_TAG.exec(t)?.[1]).find((s) => s !== undefined) ?? "files";
+
+/** "latest" or a snapshot id, as restore takes it. */
+export const SNAPSHOT_SPEC = /^(?:latest|[0-9a-f]{8,64})$/;
+
+/**
+ * Finds a snapshot by id (a prefix of 8 hex or more) or "latest". With `source`, only snapshots tagged
+ * `source:<source>` count. "latest" without a source is refused when the repo holds snapshots of several sources.
+ */
+export async function resolveSnapshot(
+  ctx: ResticContext,
+  repo: string,
+  spec: string,
+  source?: string,
+): Promise<BrowseResult<Snapshot>> {
+  if (!SNAPSHOT_SPEC.test(spec)) return { ok: false, problem: "not-found", reason: `"${spec}" is not a snapshot id or "latest"` };
+  const list = await listSnapshots(ctx, repo);
+  if (!list.ok) return list;
+  const of = source === undefined ? list.value : list.value.filter((s) => s.tags.includes(`source:${source}`));
+  const whose = source === undefined ? "" : ` of source "${source}"`;
+  if (spec === "latest") {
+    if (source === undefined) {
+      const sources = [...new Set(of.map((s) => snapshotSource(s.tags) ?? "(untagged)"))].sort();
+      if (sources.length > 1) {
+        return {
+          ok: false,
+          problem: "not-found",
+          reason: `repo "${repo}" has snapshots of several sources (${sources.join(", ")}): name one (--source)`,
+        };
+      }
+    }
+    const newest = of[0];
+    return newest === undefined
+      ? { ok: false, problem: "not-found", reason: `no snapshots${whose} in repo "${repo}"` }
+      : { ok: true, value: newest };
+  }
+  const found = list.value.filter((s) => s.id.startsWith(spec));
+  if (found.length > 1) return { ok: false, problem: "not-found", reason: `"${spec}" names more than one snapshot` };
+  const snapshot = found[0];
+  if (snapshot === undefined) return { ok: false, problem: "not-found", reason: `no snapshot ${spec} in repo "${repo}"` };
+  if (source !== undefined && !of.includes(snapshot)) {
+    return { ok: false, problem: "not-found", reason: `snapshot ${snapshot.shortId} is not of source "${source}"` };
+  }
+  return { ok: true, value: snapshot };
+}
+
 /** All snapshots of the repo, newest first. */
 export async function listSnapshots(ctx: ResticContext, repo: string): Promise<BrowseResult<Snapshot[]>> {
   const r = await call(ctx, repo, snapshotsArgs());

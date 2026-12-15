@@ -257,8 +257,11 @@ export class Notifier {
   }
 
   private runText(run: RunRecord, event: NotifyEvent): Message {
+    const r = run.restore;
     const what =
-      run.restore === undefined ? (run.cascade ?? "") : `restore of ${run.restore.snapshot.slice(0, 8)} from ${run.restore.repo}`;
+      r === undefined
+        ? (run.cascade ?? "")
+        : `restore of ${r.snapshot.slice(0, 8)} from ${r.repo}${r.toSource === undefined ? "" : ` into source ${r.toSource}`}`;
     const title =
       event === "recovered"
         ? `${ICON.recovered} ${what}: ${run.status === "warning" ? "recovered with a warning" : "recovered"}`

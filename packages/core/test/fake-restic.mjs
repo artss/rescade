@@ -11,7 +11,7 @@
 //   sigterm                     created when a hanging call receives SIGTERM
 //
 // Switches (environment):
-//   FAKE_RESTIC_EXIT_<CMD>=n     fail <CMD> (BACKUP, INIT, CAT, COPY, CHECK, FORGET, PRUNE, LIST, SNAPSHOTS, LS, RESTORE)
+//   FAKE_RESTIC_EXIT_<CMD>=n     fail <CMD> (BACKUP, INIT, CAT, COPY, CHECK, FORGET, PRUNE, LIST, SNAPSHOTS, LS, RESTORE, DUMP)
 //                                with exit code n;
 //                                backup still prints its summary, as real restic does for code 3
 //   FAKE_RESTIC_UNREACHABLE=a,b  repository paths that fail like an unreachable host (exit 1)
@@ -19,6 +19,14 @@
 //   FAKE_RESTIC_HANG=<cmd>       hang in <cmd> until signalled; SIGTERM exits with 130
 //   FAKE_RESTIC_IGNORE_TERM=1    ignore SIGTERM while hanging (only SIGKILL helps)
 //   FAKE_RESTIC_VERSION=x.y.z    version `restic version` reports (default 0.18.0)
+//   FAKE_RESTIC_DUMP_CUT=1       dump writes half of the file, then fails (exit 1)
+//
+// backup --stdin-from-command runs the command (stderr passed on as "subprocess <command as given>: ...") and fails like restic
+// 0.19 when it does: no snapshot, exit code 130. Relative paths are stored as /<path>, as restic does. The files
+// a backup saw are kept in snapshots/<repo>.json under contents.<snapshot id>.<path>.
+// forget: --tag (any of them, a,b = both), --group-by (default host,paths), --keep-last as the only policy (others
+// keep everything), --dry-run --json prints the groups; IDs after -- are removed.
+import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -126,6 +134,99 @@ function readSnapshots() {
   return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : { snapshots: [], nodes: {} };
 }
 
+function writeSnapshots(data) {
+  fs.mkdirSync(path.dirname(snapshotsFile()), { recursive: true });
+  fs.writeFileSync(snapshotsFile(), JSON.stringify(data));
+}
+
+function flagValue(list, name) {
+  return list.includes(name) ? list[list.indexOf(name) + 1] : undefined;
+}
+function flagValues(list, name) {
+  return list.flatMap((a, i) => (list[i - 1] === name ? [a] : []));
+}
+
+/** What a backup reads: nodes for ls and the content of each file, by path in the snapshot. */
+function readSources(paths) {
+  const sep = args.indexOf("--");
+  const flags = args.slice(0, sep);
+  if (flags.includes("--stdin-from-command")) {
+    const filename = "/" + flagValue(flags, "--stdin-filename");
+    const [command, ...rest] = paths;
+    const r = spawnSync(command, rest, { env, encoding: "utf8" });
+    for (const line of (r.stderr ?? "").split("\n").filter(Boolean)) process.stderr.write(`subprocess ${command}: ${line}\n`);
+    if (r.error || r.status !== 0) {
+      const why = r.error ? r.error.message : r.status === null ? `signal: ${r.signal}` : `exit status ${r.status}`;
+      process.stderr.write(JSON.stringify({ message_type: "error", error: { message: `Fatal: command failed: ${why}` }, during: "archival", item: filename }) + "\n");
+      process.stderr.write(JSON.stringify({ message_type: "error", error: { message: "no result" }, during: "archival", item: "" }) + "\n");
+      process.stderr.write(JSON.stringify({ message_type: "exit_error", code: 130, message: "Fatal: unable to save snapshot: context canceled" }) + "\n");
+      process.exit(130);
+    }
+    const dirs = filename.split("/").slice(1, -1).map((_, i, all) => "/" + all.slice(0, i + 1).join("/"));
+    return {
+      snapshotPaths: [filename],
+      nodes: [...dirs.map((d) => ({ name: path.posix.basename(d), type: "dir", path: d })), { name: path.posix.basename(filename), type: "file", path: filename, size: r.stdout.length }],
+      contents: { [filename]: r.stdout },
+    };
+  }
+  const nodes = [];
+  const contents = {};
+  const walk = (real, inSnapshot) => {
+    if (!fs.existsSync(real)) return;
+    const st = fs.statSync(real);
+    nodes.push({ name: path.posix.basename(inSnapshot), type: st.isDirectory() ? "dir" : "file", path: inSnapshot, ...(st.isDirectory() ? {} : { size: st.size }) });
+    if (st.isDirectory()) for (const e of fs.readdirSync(real).sort()) walk(path.join(real, e), path.posix.join(inSnapshot, e));
+    else contents[inSnapshot] = fs.readFileSync(real, "utf8");
+  };
+  // only relative paths are read (dumps in a staging directory); tests back up /etc and the like by name only
+  for (const p of paths) if (!p.startsWith("/")) walk(path.resolve(p), "/" + p);
+  return { snapshotPaths: paths.map((p) => path.resolve(p)), nodes, contents };
+}
+
+function forget() {
+  const sep = args.indexOf("--");
+  const flags = sep === -1 ? args : args.slice(0, sep);
+  const ids = sep === -1 ? [] : args.slice(sep + 1);
+  const data = readSnapshots();
+  if (ids.length > 0) {
+    data.snapshots = data.snapshots.filter((s) => !ids.some((id) => s.id.startsWith(id)));
+    writeSnapshots(data);
+    console.log(`removed ${ids.length} snapshots`);
+    return;
+  }
+  const filters = flagValues(flags, "--tag");
+  const by = (flagValue(flags, "--group-by") ?? "host,paths").split(",").filter(Boolean);
+  const last = flagValue(flags, "--keep-last");
+  const dry = flags.includes("--dry-run");
+  const chosen = data.snapshots
+    .map((s, i) => ({ s, i }))
+    .filter(({ s }) => filters.length === 0 || filters.some((f) => f.split(",").every((t) => (s.tags ?? []).includes(t))));
+  const groups = new Map();
+  for (const c of chosen) {
+    const key = JSON.stringify({
+      host: by.includes("host") ? c.s.hostname : null,
+      paths: by.includes("paths") ? [...c.s.paths].sort() : null,
+      tags: by.includes("tags") ? [...(c.s.tags ?? [])].sort() : null,
+    });
+    groups.set(key, [...(groups.get(key) ?? []), c]);
+  }
+  const out = [];
+  const gone = new Set();
+  for (const [key, members] of groups) {
+    const newest = members.sort((a, b) => b.s.time.localeCompare(a.s.time) || b.i - a.i).map((m) => m.s);
+    const keep = last === undefined ? newest : newest.slice(0, Number(last));
+    const remove = newest.filter((s) => !keep.includes(s));
+    remove.forEach((s) => gone.add(s.id));
+    out.push({ ...JSON.parse(key), keep, remove: remove.length > 0 ? remove : null });
+  }
+  if (flags.includes("--json")) console.log(JSON.stringify(out));
+  else console.log(`Applying Policy: keep ${last ?? "all"} snapshots in ${out.length} group${out.length === 1 ? "" : "s"}`);
+  if (!dry) {
+    data.snapshots = data.snapshots.filter((s) => !gone.has(s.id));
+    writeSnapshots(data);
+  }
+}
+
 function run() {
   switch (cmd) {
     case "snapshots":
@@ -168,6 +269,21 @@ function run() {
       console.log(JSON.stringify({ message_type: "summary", total_files: wanted.length, files_restored: wanted.length, bytes_restored: bytes }));
       return;
     }
+    case "dump": {
+      // what a backup saw of the file (only backups of relative paths and of stdin keep contents)
+      const [id, file] = args.slice(args.indexOf("--") + 1);
+      const data = readSnapshots();
+      const snap = data.snapshots.find((s) => s.id.startsWith(id)) ?? fatal(1, `no matching ID found for prefix "${id}"`);
+      const text = data.contents?.[snap.id]?.[file];
+      if (text === undefined) fatal(1, `path "${file}" not found in snapshot`);
+      if (env.FAKE_RESTIC_DUMP_CUT === "1") {
+        // half of it, then a failure (a repo that breaks while reading)
+        process.stdout.write(text.slice(0, Math.floor(text.length / 2)), () => fatal(1, "Fatal: load(<data/0123abcd>): unexpected EOF"));
+        return;
+      }
+      process.stdout.write(text);
+      return;
+    }
     case "list": {
       for (const lock of locks()) console.log(lock.id);
       return;
@@ -196,6 +312,7 @@ function run() {
     }
     case "backup": {
       console.log(JSON.stringify({ message_type: "status", percent_done: 0.5 }));
+      const seen = readSources(args.slice(args.indexOf("--") + 1));
       if (forced === "3") {
         process.stderr.write(
           JSON.stringify({ message_type: "error", error: { message: "permission denied" }, during: "archival", item: "/secret" }) + "\n",
@@ -215,16 +332,17 @@ function run() {
       const data = readSnapshots();
       data.snapshots.push({
         time: new Date().toISOString(),
-        paths: args.slice(args.indexOf("--") + 1),
+        paths: seen.snapshotPaths,
         hostname: "fake",
         username: "root",
-        tags: args.flatMap((a, i) => (args[i - 1] === "--tag" ? [a] : [])),
+        tags: flagValues(args.slice(0, args.indexOf("--")), "--tag"),
         summary: { data_added: 2048, total_files_processed: 13, total_bytes_processed: 4096 },
         id: snapshotId,
         short_id: snapshotId.slice(0, 8),
       });
-      fs.mkdirSync(path.dirname(snapshotsFile()), { recursive: true });
-      fs.writeFileSync(snapshotsFile(), JSON.stringify(data));
+      if (seen.nodes.length > 0) data.nodes[snapshotId] = seen.nodes;
+      data.contents = { ...data.contents, [snapshotId]: seen.contents };
+      writeSnapshots(data);
       if (forced !== undefined) {
         const message = forced === "3" ? "Warning: at least one source file could not be read" : "Fatal: fake failure in backup";
         process.stderr.write(JSON.stringify({ message_type: "exit_error", code: Number(forced), message }) + "\n");
@@ -233,7 +351,7 @@ function run() {
       return;
     }
     case "forget":
-      console.log("Applying Policy: keep 7 daily snapshots");
+      forget();
       return;
     case "prune":
       console.log("done");

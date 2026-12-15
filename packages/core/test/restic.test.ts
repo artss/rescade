@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { resticCommand, runProcess } from "../src/index.js";
-import { backupArgs, failureReason, forgetArgs } from "../src/restic/restic.js";
+import {
+  backupArgs,
+  failureReason,
+  forgetArgs,
+  forgetDryRunArgs,
+  forgetIdsArgs,
+  forgetSourceArgs,
+  relativeBackupArgs,
+  snapshotTags,
+  stdinBackupArgs,
+} from "../src/restic/restic.js";
 import { repo } from "./helpers/fake.js";
 
 describe("resticCommand", () => {
@@ -50,10 +60,12 @@ describe("resticCommand", () => {
 describe("arguments", () => {
   it("builds backup arguments from the source and the step", () => {
     const source = { type: "files" as const, include: ["/etc", "-odd"], exclude: ["**/venv", "*.bak"], tags: ["auto"], oneFileSystem: true, excludeCaches: true };
-    expect(backupArgs(source, { type: "backup", source: "s", repo: "a", tags: ["auto", "daily"] })).toEqual([
+    const tags = snapshotTags("s", source, { type: "backup", source: "s", repo: "a", tags: ["auto", "daily"] });
+    expect(tags).toEqual(["source:s", "type:files", "auto", "daily"]);
+    expect(backupArgs(source, tags)).toEqual([
       "backup", "--json", "--one-file-system", "--exclude-caches",
       "--exclude", "**/venv", "--exclude", "*.bak",
-      "--tag", "auto", "--tag", "daily",
+      "--tag", "source:s", "--tag", "type:files", "--tag", "auto", "--tag", "daily",
       "--", "/etc", "-odd",
     ]);
   });
@@ -62,6 +74,16 @@ describe("arguments", () => {
     expect(forgetArgs({ hourly: 24, daily: 7, yearly: 0, within: "2y6m" })).toEqual([
       "forget", "--keep-hourly", "24", "--keep-daily", "7", "--keep-yearly", "0", "--keep-within", "2y6m",
     ]);
+    expect(forgetSourceArgs({ last: 3 }, "db")).toEqual(["forget", "--tag", "source:db", "--group-by", "host", "--keep-last", "3"]);
+    expect(forgetDryRunArgs({ last: 3 })).toEqual(["forget", "--dry-run", "--json", "--keep-last", "3"]);
+    expect(forgetIdsArgs(["ab", "cd"])).toEqual(["forget", "--", "ab", "cd"]);
+  });
+
+  it("builds a backup of a command's output and of relative paths", () => {
+    expect(stdinBackupArgs("db/app.sql", ["source:db"], ["/usr/bin/pg_dump", "--dbname=app"])).toEqual([
+      "backup", "--json", "--stdin-from-command", "--stdin-filename", "db/app.sql", "--tag", "source:db", "--", "/usr/bin/pg_dump", "--dbname=app",
+    ]);
+    expect(relativeBackupArgs(["db"], ["source:db"])).toEqual(["backup", "--json", "--tag", "source:db", "--", "db"]);
   });
 });
 

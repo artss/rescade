@@ -33,6 +33,7 @@ describe("daemon settings", () => {
       dataDir: "/d",
       configDir: "config",
       configEdit: false,
+      restoreToSource: false,
       restic: "restic",
       shoutrrr: "shoutrrr",
       token: "t",
@@ -67,6 +68,15 @@ describe("daemon settings", () => {
     await expect(readSettings([], { ...env, RESCADE_RESTORE_DIR: path.join(file, "sub") }, () => {})).rejects.toThrow(
       `cannot create restore directory ${path.join(file, "sub")} (ENOTDIR)`,
     );
+  });
+
+  it("takes the directory of the PostgreSQL client programs, PATH without it", async () => {
+    const env = { RESCADE_TOKEN: "t" };
+    expect(await readSettings([], env, () => {})).not.toHaveProperty("pgBinDir");
+    expect(await readSettings([], { ...env, RESCADE_PG_BIN_DIR: "/usr/libexec/postgresql19" }, () => {})).toMatchObject({
+      pgBinDir: "/usr/libexec/postgresql19",
+    });
+    expect(await readSettings(["--pg-bin-dir", "/opt/pg"], { ...env, RESCADE_PG_BIN_DIR: "/x" }, () => {})).toMatchObject({ pgBinDir: "/opt/pg" });
   });
 
   it("reads the retention periods, 0 meaning no limit", async () => {
@@ -109,6 +119,13 @@ describe("daemon settings", () => {
     expect(await readSettings([], { ...env, RESCADE_CONFIG_EDIT: "true" }, () => {})).toMatchObject({ configEdit: true });
     expect(await readSettings([], { ...env, RESCADE_CONFIG_EDIT: "0" }, () => {})).toMatchObject({ configEdit: false });
     await expect(readSettings([], { ...env, RESCADE_CONFIG_EDIT: "maybe" }, () => {})).rejects.toThrow("RESCADE_CONFIG_EDIT");
+  });
+
+  it("lets restore go into sources only by the flag or the environment", async () => {
+    const env = { RESCADE_TOKEN: "t" };
+    expect(await readSettings(["--restore-to-source"], env, () => {})).toMatchObject({ restoreToSource: true });
+    expect(await readSettings([], { ...env, RESCADE_RESTORE_TO_SOURCE: "1" }, () => {})).toMatchObject({ restoreToSource: true });
+    expect(await readSettings([], env, () => {})).toMatchObject({ restoreToSource: false });
   });
 
   it("reads the public URL of the web UI without a trailing slash", async () => {

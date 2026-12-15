@@ -1,11 +1,13 @@
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FastifyInstance } from "fastify";
 import type { Logger } from "pino";
 import {
   checkResticVersion,
+  checkSources,
+  dumpVersionWarning,
   formatDiagnostic,
   loadConfig,
   Runner,
@@ -15,6 +17,7 @@ import {
   type Config,
   type Diagnostic,
   type RunnerEvent,
+  type SourceTools,
 } from "@rescade/core";
 import { configDiagnostic, ConfigFiles } from "./configfiles.js";
 import { Notifier } from "./notify.js";
@@ -76,6 +79,7 @@ export async function startDaemon(settings: Settings, logger: Logger, options: D
     startedAt,
     config: { path: settings.configDir, loadedAt: startedAt, editable: settings.configEdit ?? false },
     ...(settings.restoreDir === undefined ? {} : { restoreDir: settings.restoreDir }),
+    restoreToSource: settings.restoreToSource ?? false,
   };
 
   await mkdir(settings.dataDir, { recursive: true, mode: 0o700 });
@@ -121,6 +125,8 @@ export async function startDaemon(settings: Settings, logger: Logger, options: D
     const restic = await checkResticVersion(settings.restic, options.env);
     if (restic.warning !== undefined) logger.warn({ restic: settings.restic, version: restic.version }, restic.warning);
     else logger.info({ restic: settings.restic, version: restic.version }, "restic found");
+    const dumps = dumpVersionWarning(restic, config);
+    if (dumps !== undefined) logger.warn({ restic: settings.restic, version: restic.version }, dumps);
     logger.info({ repos: Object.keys(config.repos).length }, "checking repos");
     const warm = await warmUp(config, resticCtx, (repo, line) => logger.info({ repo }, line));
     for (const [repo, r] of warm.results) {
@@ -138,15 +144,39 @@ export async function startDaemon(settings: Settings, logger: Logger, options: D
       throw new StartupError("some repos cannot be used");
     }
 
+    // dumps of several databases are put together here; whatever a killed daemon left is stale now
+    const stagingDir = path.join(settings.dataDir, "staging");
+    await rm(stagingDir, { recursive: true, force: true });
+    await mkdir(stagingDir, { recursive: true, mode: 0o700 });
+    const tools: SourceTools = { stagingDir, ...(settings.pgBinDir === undefined ? {} : { pgBinDir: settings.pgBinDir }) };
+    const sources = await checkSources(config, {
+      tools,
+      env: options.env,
+      killGraceMs: options.killGraceMs,
+      ...(settings.repoCheckTimeoutMs === undefined ? {} : { timeoutMs: settings.repoCheckTimeoutMs }),
+    });
+    for (const [source, r] of sources.results) {
+      if (r.ok) logger.info({ source, ...(r.info === undefined ? {} : { server: r.info }) }, "source is ready");
+    }
+    for (const w of sources.warnings) logger.warn(w);
+    for (const u of sources.unreachable) logger.warn(u);
+    if (sources.fatal.length > 0) {
+      for (const f of sources.fatal) logger.error(f);
+      throw new StartupError("some sources cannot be backed up");
+    }
+
     const runner = new Runner(config, {
       restic: settings.restic,
+      tools,
       env: options.env,
       killGraceMs: options.killGraceMs,
       repoCheckTimeoutMs: settings.repoCheckTimeoutMs,
       store,
       ...(settings.restoreDir === undefined ? {} : { restoreDir: settings.restoreDir }),
+      restoreToSource: settings.restoreToSource ?? false,
     });
     if (settings.restoreDir !== undefined) logger.info({ dir: settings.restoreDir }, "restore is on");
+    if (settings.restoreToSource) logger.warn("restore into sources is on: anyone with the token can overwrite files and databases of the sources");
     runner.subscribe((e) => {
       if (e.kind === "repo") repos.update(e.repo, e.result, e.at);
       logEvent(logger, e);

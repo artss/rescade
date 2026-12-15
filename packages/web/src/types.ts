@@ -10,12 +10,15 @@ export type CascadeStep = { label: string; name: string | null } & (
   | {
       type: "backup";
       source: string;
+      sourceType: "files" | "postgres";
       repo: string;
       include: string[];
       exclude: string[];
       tags: string[];
       oneFileSystem: boolean;
       excludeCaches: boolean;
+      server: string | null;
+      databases: string[] | "all" | null;
     }
   | { type: "retain"; repo: string; retention: Retention | null }
   | { type: "prune"; repo: string; maxUnused: string | null }
@@ -84,6 +87,8 @@ export interface DaemonStatus {
   };
   /** Where snapshots are restored (`<restoreDir>/<short id>`); absent = restore is off. */
   restoreDir?: string;
+  /** Whether a restore may go into a source (`--restore-to-source`); the web UI restores only into the directory. */
+  restoreToSource: boolean;
 }
 
 /** `GET /api/config/files`; `directory: false` = a single file, which can only be edited. */

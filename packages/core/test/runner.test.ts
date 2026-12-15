@@ -73,7 +73,10 @@ describe("runner", () => {
     // the run page links the snapshot of a backup step to its repo
     expect(run.steps.map((s) => s.repo)).toEqual(["a", undefined]);
     expect(fake.readSnapshots("/r/a").map((s) => s.id)).toEqual([run.steps[0]?.summary?.snapshot_id]);
-    expect(store.log(started.id, { step: 1 }).map((l) => l.line)).toEqual(["Applying Policy: keep 7 daily snapshots"]);
+    expect(store.log(started.id, { step: 1 }).map((l) => l.line)).toEqual([
+      'forgetting snapshots of source "s" (tag source:s, grouped by host)',
+      "Applying Policy: keep all snapshots in 1 group",
+    ]);
     expect(store.log(started.id).some((l) => l.step === 0 && l.stream === "info")).toBe(true);
     const logEvents = events.flatMap((e) => (e.kind === "log" ? [e.log] : []));
     expect(logEvents).toEqual(store.log(started.id));

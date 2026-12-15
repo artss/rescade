@@ -30,7 +30,7 @@ API под `/api`, остальные пути отдают собранный �
 `/api/repos/:name/snapshots[/:id/ls]`, CLI `snapshots` и `ls`, страница репо `pages/Repo.tsx` (состояние и снапшоты, ссылка с имени на `/repos`),
 снапшот деревом `components/SnapshotTree.tsx` (`@headless-tree`, подгрузка каталога при раскрытии, чекбоксы для restore, логика выбора в `selection.ts`); у шага backup поле
 `repo`, схема базы v2 с миграцией в `Store.open`). Бэкенды restic (`src/config/backends.ts`: префикс `path`, опции по бэкенду, конфликты `env`/`options` в парах
-`copy`/`from`; описание в `docs/guide/backends.md`). 345 тестов vitest (проекты `node` и `web`), фейковый restic в `packages/core/test/fake-restic.mjs`, 9 интеграционных с настоящим restic
+`copy`/`from`; описание в `docs/guide/backends.md`). 416 тестов vitest (проекты `node` и `web`), фейковый restic в `packages/core/test/fake-restic.mjs`, 14 интеграционных с настоящим restic
 (проверено на 0.19.1), пример в `examples/config`.
 
 Шаги 1–7 из DESIGN.md сделаны. Шаг 8: `Dockerfile`, `.github/workflows/ci.yaml` (тесты, затем образ
@@ -49,7 +49,19 @@ API под `/api`, остальные пути отдают собранный �
 она же вместо Run и под ней ссылка Run from start (`canRerunLast`: шагов последнего запуска у карточки нет, поэтому без `skipped`).
 
 Секция `sets` переименована в `sources` (поле шага backup `set` → `source`, тип `BackupSource` = `FilesSource`),
-у источника необязательное поле `type` (пока только `files`, по умолчанию); на `sets:` и `set:` ошибка с подсказкой.
+у источника необязательное поле `type` (`files` по умолчанию или `postgres`); на `sets:` и `set:` ошибка с подсказкой.
+
+Источники PostgreSQL (в работе, ветка `feat/postgres-sources`, см. DESIGN.md): схема по `type` (`parseSource` в
+`config/schema.ts`, ключи чужого типа называются), реализации типов `packages/core/src/sources/` (`SourceType`: `check`,
+`backup`, `restore`; реестр `sourceType()`, `checkSources`), restore в источник (`postgres-restore.ts`: `restic dump`
+в `psql`; `files.ts`: `restic restore --target /`), `latest`/`--source`/`--to-source` у restore (`resolveSnapshot`,
+`snapshotKind` в `restic/snapshots.ts`, флаг демона `--restore-to-source`, `runProcess` с `stdin`/`stdout` потоком), `pg.ts` (аргументы и окружение клиентов, версии, разбор ошибок),
+`postgres.ts` (онлайн-проверка и backup: стрим одной базы или `all`, несколько баз через `<dataDir>/staging/<repo>/<source>`),
+общий разбор вывода шагов в `run/output.ts`, `retain` по тегу `source:` и по-старому для нетегированных (`run/retain.ts`).
+Теги `source:`/`type:` у всех снапшотов (`snapshotTags`). Документация `docs/guide/postgres.md`, пример `examples/config/05-databases.yaml`. `--pg-bin-dir` /
+`RESCADE_PG_BIN_DIR` у демона и CLI, проверка источников при старте демона и в `validate --online`. В вебе валидатор
+выбирает вариант схемы по полю с одним значением (`type`). Фейковые `psql`/`pg_dump`/`pg_dumpall` —
+`packages/core/test/fake-pg.mjs` (`helpers/fake-pg.ts`, ссылки в `binDir`).
 
 Перезагрузка конфига без перезапуска: SIGHUP, `POST /api/reload` (200 с `{ at, ok, errors }`, перезагрузки
 по одной), CLI `reload`, пункт Reload config в меню шапки веба (`HeaderMenu` в `Layout.tsx`, там же Sign out; версия демона и ссылка на GitHub в футере).
@@ -78,7 +90,8 @@ CLI `notify-test`. В тестах фейковый shoutrrr `packages/daemon/te
 `guide/*` пишутся руками, `reference/config.md` генерирует `scripts/config-reference.ts` из `configJsonSchema()`
 (описания из `DESCRIPTIONS`), тест `scripts/config-reference.test.ts` сверяет файл со схемой.
 
-Проверено на Linux: `pnpm test:integration` (restic 0.19.1 с релиза), образ с bind mount настоящих каталогов
+Проверено на Linux: `pnpm test:integration` (restic 0.19.1 и 0.20.0 с релиза; в образе 0.20.0 и клиент PostgreSQL 19),
+`pnpm test:pg` (серверы 10, 16, 19, образ через `RESCADE_IMAGE`), образ с bind mount настоящих каталогов
 под `/host` (backup файлов только для root, родительский снапшот при повторе, `copy` с `from`, restore со снятием префикса,
 SIGHUP, `interrupted` после `docker stop` и после `kill -9`). Релиз из CI: тег `v0.1.0`, публичный образ
 `ghcr.io/artss/rescade:0.1.0` для amd64 и arm64, `rescade --version` в нём `0.1.0`.
@@ -88,6 +101,7 @@ SIGHUP, `interrupted` после `docker stop` и после `kill -9`). Рел�
     pnpm install
     pnpm test                # vitest, все пакеты (с фейковым restic)
     pnpm test:integration    # с настоящим restic ($RESCADE_RESTIC или из PATH), ~30 с
+    pnpm test:pg             # postgres-источники на серверах 10/16/19 в Docker (RESCADE_PG_VERSIONS, RESCADE_IMAGE), ~1 мин
     pnpm build               # сборка (project references, потом vite для web), нужна перед запуском CLI
     pnpm --filter @rescade/web dev   # UI на vite с прокси /api на демон ($RESCADE_URL)
     pnpm validate:example    # собирает и валидирует examples/config
@@ -205,5 +219,23 @@ SIGHUP, `interrupted` после `docker stop` и после `kill -9`). Рел�
 - VitePress собирает Markdown как шаблоны Vue: `{{ ... }}` вне блоков кода (например, шаблоны homepage) надо оборачивать
   в `<code v-pre>`, а `<name>` писать только внутри кода, иначе это тег. Мёртвые ссылки между страницами валят сборку,
   якоря (`#...`) не проверяются.
+- restic 0.19 с `--stdin-from-command`: провал команды = код 130 и `context canceled` (не наша отмена), её stderr
+  строками `subprocess <полный путь к программе>: …`, причина в `command failed: exit status N`; команда в той же
+  группе процессов, при отмене restic добивает её SIGKILL раньше, чем она обработает SIGTERM. `--stdin-filename` с
+  каталогом в 0.18 не работает. Относительный путь в `restic backup` хранится как `/<путь>`, в `paths` снапшота —
+  абсолютный.
+- `restic forget --dry-run --json`: массив групп, у группы без удалений `"remove": null`; в `snapshots --json` у
+  снапшота без тегов поля `tags` нет.
+- `pg_dump` новой версии пишет то, чего старый сервер не знает: `SET transaction_timeout` (< 17), в `pg_dumpall`
+  ещё `CREATE DATABASE … LOCALE_PROVIDER` (< 15, `template1` после `DROP` не пересоздаётся). `pg_dumpall --clean`
+  под `postgres` всегда даёт ошибки `current user cannot be dropped` и `role "postgres" already exists`, поэтому
+  `all.sql` с `ON_ERROR_STOP` не накатывается. `scripts/pg-test.sh` монтирует `node_modules` хоста в контейнер
+  на Debian (glibc), не на Alpine.
+- `psql` с дампом на stdin печатает результаты `SELECT set_config(...)` из дампа: `--output=/dev/null`, ошибки идут в
+  stderr. С `--single-transaction` коммит уходит на EOF stdin, поэтому stdin закрываем только после кода 0 у
+  `restic dump` (`runProcess` с `stdout` не закрывает поток сам).
+- Дамп с сервера < 15 содержит `ALTER SCHEMA public OWNER TO postgres`; на сервер >= 15 его грузит только
+  суперпользователь. Восстановление `all.sql`, когда на сервере есть база, которой не было в дампе и владелец которой
+  роль из дампа: `role "x" cannot be dropped because some objects depend on it` (у rescade это `warning`).
 - Описание в `DESCRIPTIONS` или пометка в `REFS` (`jsonschema.ts`) по несуществующему пути бросает при построении схемы: переименование
   поля в zod без правки описаний ловит тест ядра.

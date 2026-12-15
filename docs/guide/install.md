@@ -1,7 +1,8 @@
 # Installation
 
 rescade runs either from the Docker image or from source with Node.js. The image is the easier way: it holds the
-daemon, the CLI, the web interface, restic and shoutrrr, and its versions of them are known to work together.
+daemon, the CLI, the web interface, restic, shoutrrr and the PostgreSQL client programs, and its versions of them are
+known to work together.
 
 ## Docker
 
@@ -165,6 +166,10 @@ For a host without Docker. You need:
 - **pnpm**: `npm install -g pnpm`.
 - **restic 0.17** or newer. Distribution packages can be older (Ubuntu 24.04 ships 0.16.4); the
   [release binaries](https://github.com/restic/restic/releases) always work.
+- **restic 0.19** or newer for [PostgreSQL sources](./postgres), and the PostgreSQL client (`psql`, `pg_dump`,
+  `pg_dumpall`) of a major version no older than your newest server: `postgresql-client-19` from
+  [apt.postgresql.org](https://wiki.postgresql.org/wiki/Apt), for example. Point `--pg-bin-dir` at it when it is not
+  the one in `PATH` (Debian puts every version under `/usr/lib/postgresql/<major>/bin`).
 - **shoutrrr**, only for [notifications](./notifications), from its
   [releases](https://github.com/nicholas-fedor/shoutrrr/releases).
 

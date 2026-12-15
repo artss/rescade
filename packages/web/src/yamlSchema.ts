@@ -1,4 +1,4 @@
-import { isMap, isScalar, isSeq, parseDocument, type Node } from "yaml";
+import { isMap, isScalar, isSeq, parseDocument, type Node, type YAMLMap } from "yaml";
 
 /** The part of JSON Schema the config's schema uses (`GET /api/config/schema`). */
 export interface JsonSchema {
@@ -138,7 +138,12 @@ class Checker {
   private oneOf(node: Node | null, alternatives: JsonSchema[], where: Range, at: Range): void {
     const actual = typeOf(node);
     if (actual === undefined) return;
-    const fitting = alternatives.filter((a) => typeMatches(actual, a));
+    let fitting = alternatives.filter((a) => typeMatches(actual, a));
+    if (actual === "object" && fitting.length > 1) {
+      const picked = this.discriminate(node as YAMLMap, fitting);
+      if (picked === "reported") return;
+      fitting = picked;
+    }
     if (fitting.length === 0) {
       if (hasVar(node)) return;
       const names = [...new Set(alternatives.flatMap((a) => typesOf(a).map((t) => NAMES[t] ?? t)))];
@@ -163,6 +168,35 @@ class Checker {
       return this.add(at, `expected one of: ${[...new Set(keys)].join(", ")}`);
     }
     this.problems.push(...tries[best[0]!]!);
+  }
+
+  /**
+   * Mappings that tell their kind by a key with one value in each alternative (`type: postgres`) are checked
+   * against that alternative only; an unknown value is the one problem then. Alternatives without such a key
+   * (steps) stay as they are.
+   */
+  private discriminate(node: YAMLMap, alternatives: JsonSchema[]): JsonSchema[] | "reported" {
+    const single = (a: JsonSchema, key: string): unknown[] | undefined => {
+      const p = a.properties?.[key];
+      return p?.enum?.length === 1 ? p.enum : undefined;
+    };
+    const keys = Object.keys(alternatives[0]!.properties ?? {}).filter((k) => alternatives.every((a) => single(a, k)));
+    for (const key of keys) {
+      const pair = node.items.find((p) => isScalar(p.key) && p.key.value === key);
+      if (pair === undefined) {
+        const optional = alternatives.filter((a) => !(a.required ?? []).includes(key));
+        if (optional.length > 0) return optional;
+        continue;
+      }
+      if (!isScalar(pair.value) || hasVar(pair.value as Node)) continue;
+      const value = pair.value.value;
+      const chosen = alternatives.filter((a) => single(a, key)!.includes(value));
+      if (chosen.length > 0) return chosen;
+      const range = pair.value.range;
+      if (range) this.add([range[0], range[1]], `expected one of: ${alternatives.flatMap((a) => single(a, key)!).join(", ")}`);
+      return "reported";
+    }
+    return alternatives;
   }
 
   private add([from, to]: Range, message: string): void {

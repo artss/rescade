@@ -83,6 +83,18 @@ export class FakeState {
     return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as { snapshots: Array<Record<string, unknown>> }).snapshots : [];
   }
 
+  /** What a backup saw of the files of a snapshot (dumps, staged files), by path in the snapshot. */
+  readContents(repoPath: string, snapshotId: string): Record<string, string> | undefined {
+    const f = path.join(this.dir, "snapshots", encodeURIComponent(repoPath) + ".json");
+    if (!existsSync(f)) return undefined;
+    return (JSON.parse(readFileSync(f, "utf8")) as { contents?: Record<string, Record<string, string>> }).contents?.[snapshotId];
+  }
+
+  readNodes(repoPath: string, snapshotId: string): Array<Record<string, unknown>> {
+    const f = path.join(this.dir, "snapshots", encodeURIComponent(repoPath) + ".json");
+    return existsSync(f) ? ((JSON.parse(readFileSync(f, "utf8")) as { nodes: Record<string, Array<Record<string, unknown>>> }).nodes[snapshotId] ?? []) : [];
+  }
+
   get sigtermReceived(): boolean {
     return existsSync(path.join(this.dir, "sigterm"));
   }

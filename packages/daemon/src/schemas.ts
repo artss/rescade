@@ -52,7 +52,13 @@ const Restore = {
     repo: { type: "string" },
     snapshot: { type: "string", description: "The snapshot id as given" },
     paths: { type: "array", items: { type: "string" }, description: "Empty: the whole snapshot" },
-    target: { type: "string", description: "`<restore dir>/<short id>`; the snapshot's paths are kept below it" },
+    target: {
+      type: "string",
+      description:
+        "`<restore dir>/<short id>`, the snapshot's paths kept below it; for a restore into a source, `/` (files) or `user@host:port`",
+    },
+    toSource: { type: "string", description: "The source restored into, instead of the restore directory" },
+    allowNonEmpty: { type: "boolean", description: "Whether the restore into a source may overwrite what is there" },
   },
   required: ["repo", "snapshot", "paths", "target"],
 } as const;
@@ -130,6 +136,12 @@ const CascadeStep = {
     label: { type: "string", description: "`name`, or a summary of the step" },
     name: { type: ["string", "null"] },
     source: { type: "string", description: "backup" },
+    sourceType: { type: "string", enum: ["files", "postgres"], description: "backup: the type of the source" },
+    server: { type: ["string", "null"], description: "backup of a postgres source: user@host:port" },
+    databases: {
+      anyOf: [strings, { type: "string", const: "all" }, { type: "null" }],
+      description: 'backup of a postgres source: the databases, or "all" for the whole cluster',
+    },
     repo: { type: "string", description: "backup, retain, prune, check" },
     include: { ...strings, description: "backup: paths of the source" },
     exclude: { ...strings, description: "backup: exclude patterns of the source" },
@@ -301,8 +313,12 @@ const Status = {
       type: "string",
       description: "Where snapshots are restored (`<restoreDir>/<short id>`); absent = restore is off",
     },
+    restoreToSource: {
+      type: "boolean",
+      description: "Whether a restore may go into a source, over its files or databases (`--restore-to-source`)",
+    },
   },
-  required: ["version", "startedAt", "config"],
+  required: ["version", "startedAt", "config", "restoreToSource"],
 } as const;
 
 const ConfigFileInfo = {

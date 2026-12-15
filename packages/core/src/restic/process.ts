@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import type { Readable, Writable } from "node:stream";
 
 export type Stream = "stdout" | "stderr";
 
@@ -13,6 +14,13 @@ export interface ProcessOptions {
   /** Time between SIGTERM and SIGKILL. */
   killGraceMs?: number;
   onLine?: (stream: Stream, line: string) => void;
+  /** Fed to the child's stdin (otherwise it gets none). A child that stops reading does not make it an error. */
+  stdin?: Readable;
+  /**
+   * The child's stdout as it is, instead of lines to `onLine`. The stream is not ended when the child exits:
+   * the caller decides, by the exit code, whether what went through is whole.
+   */
+  stdout?: Writable;
 }
 
 export interface ProcessResult {
@@ -57,7 +65,7 @@ export function runProcess(o: ProcessOptions): Promise<ProcessResult> {
     const child = spawn(o.command, o.args, {
       env: o.env,
       cwd: o.cwd,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [o.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       detached: true,
     });
 
@@ -87,8 +95,17 @@ export function runProcess(o: ProcessOptions): Promise<ProcessResult> {
     };
     const out = splitter("stdout");
     const err = splitter("stderr");
-    child.stdout.setEncoding("utf8").on("data", out.push);
-    child.stderr.setEncoding("utf8").on("data", err.push);
+    // both are pipes (see stdio above)
+    const stdout = child.stdout!;
+    const stderr = child.stderr!;
+    if (o.stdout === undefined) stdout.setEncoding("utf8").on("data", out.push);
+    else stdout.pipe(o.stdout, { end: false });
+    if (o.stdin !== undefined && child.stdin !== null) {
+      // EPIPE when the child exits without reading everything: its exit code tells what happened
+      child.stdin.on("error", () => {});
+      o.stdin.pipe(child.stdin);
+    }
+    stderr.setEncoding("utf8").on("data", err.push);
 
     let killTimer: NodeJS.Timeout | undefined;
     const signalGroup = (sig: NodeJS.Signals) => {
@@ -125,6 +142,8 @@ export function runProcess(o: ProcessOptions): Promise<ProcessResult> {
       clearTimeout(timeout);
       clearTimeout(killTimer);
       o.signal?.removeEventListener("abort", onAbort);
+      if (o.stdout !== undefined) stdout.unpipe(o.stdout);
+      if (o.stdin !== undefined && child.stdin !== null) o.stdin.unpipe(child.stdin);
       out.flush();
       err.flush();
       resolve({ code, signal, timedOut, cancelled, spawnError, stderrTail, stderrBeforeStop });

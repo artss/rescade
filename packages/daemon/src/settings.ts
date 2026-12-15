@@ -17,10 +17,14 @@ export interface Settings {
   configEdit?: boolean;
   dataDir: string;
   restic: string;
+  /** Directory with psql, pg_dump and pg_dumpall; undefined = PATH. */
+  pgBinDir?: string;
   /** shoutrrr binary for notifications. */
   shoutrrr: string;
   /** Absolute; snapshots are restored into `<restoreDir>/<short id>`. Undefined = restore is off. */
   restoreDir?: string;
+  /** Whether a restore may go into a source: files back in place, databases on their server. */
+  restoreToSource?: boolean;
   repoCheckTimeoutMs?: number;
   /** Finished runs older than this are deleted; undefined keeps them forever. */
   historyRetentionMs?: number;
@@ -40,7 +44,8 @@ export const USAGE = `rescaded - the rescade daemon
 
 Usage:
   rescaded [--addr <host:port>] [--config-dir <path>] [--config-edit] [--data-dir <path>] [--restic <path>]
-           [--shoutrrr <path>] [--restore-dir <path>] [--token-file <path>] [--log-level <level>]
+           [--shoutrrr <path>] [--pg-bin-dir <path>] [--restore-dir <path>] [--restore-to-source]
+           [--token-file <path>] [--log-level <level>]
 
 Options (and the environment variables they override):
   --addr <host:port>    where the API listens (RESCADE_ADDR, default ${DEFAULT_ADDR})
@@ -50,15 +55,19 @@ Options (and the environment variables they override):
   --data-dir <path>     run history (RESCADE_DATA_DIR, default ${DEFAULT_DATA_DIR})
   --restic <path>       restic binary (RESCADE_RESTIC, default restic)
   --shoutrrr <path>     shoutrrr binary for notifications (RESCADE_SHOUTRRR, default shoutrrr)
+  --pg-bin-dir <path>   directory with psql, pg_dump and pg_dumpall for postgres sources
+                        (RESCADE_PG_BIN_DIR, default: PATH)
   --restore-dir <path>  directory to restore snapshots into, as <path>/<short id>; created if missing
                         (RESCADE_RESTORE_DIR; unset = restore is off)
+  --restore-to-source   let restore put a snapshot back into its source: files in place, databases
+                        loaded into their server, over what is there (RESCADE_RESTORE_TO_SOURCE=1)
   --token-file <path>   API token (RESCADE_TOKEN_FILE, default ${DEFAULT_TOKEN_FILE});
                         RESCADE_TOKEN gives the token itself
   --log-level <level>   trace, debug, info, warn, error (RESCADE_LOG_LEVEL, default info)
   -h, --help            show this help
 
 Environment:
-  RESCADE_REPO_CHECK_TIMEOUT   how long to wait for a repo to answer, e.g. "30s" (default 2m)
+  RESCADE_REPO_CHECK_TIMEOUT   how long to wait for a repo or a source to answer, e.g. "30s" (default 2m)
   RESCADE_HISTORY_RETENTION    how long to keep finished runs, e.g. "90d" (default ${DEFAULT_HISTORY_RETENTION}, 0 = forever)
   RESCADE_LOG_RETENTION        how long to keep the log lines of finished runs (default ${DEFAULT_LOG_RETENTION},
                                0 = as long as the run); the latest run of each cascade is always kept
@@ -93,7 +102,9 @@ export async function readSettings(
         "data-dir": { type: "string" },
         restic: { type: "string" },
         shoutrrr: { type: "string" },
+        "pg-bin-dir": { type: "string" },
         "restore-dir": { type: "string" },
+        "restore-to-source": { type: "boolean", default: false },
         "token-file": { type: "string" },
         "log-level": { type: "string" },
         help: { type: "boolean", short: "h", default: false },
@@ -133,7 +144,9 @@ export async function readSettings(
     dataDir: pick(values["data-dir"], "RESCADE_DATA_DIR", DEFAULT_DATA_DIR),
     restic: pick(values.restic, "RESCADE_RESTIC", "restic"),
     shoutrrr: pick(values.shoutrrr, "RESCADE_SHOUTRRR", "shoutrrr"),
+    ...((values["pg-bin-dir"] ?? env.RESCADE_PG_BIN_DIR) ? { pgBinDir: values["pg-bin-dir"] ?? env.RESCADE_PG_BIN_DIR! } : {}),
     ...(await restoreDir(values["restore-dir"] ?? (env.RESCADE_RESTORE_DIR || undefined))),
+    restoreToSource: values["restore-to-source"] || flagVar(env, "RESCADE_RESTORE_TO_SOURCE"),
     repoCheckTimeoutMs: durationVar("RESCADE_REPO_CHECK_TIMEOUT"),
     historyRetentionMs: durationVar("RESCADE_HISTORY_RETENTION", DEFAULT_HISTORY_RETENTION),
     logRetentionMs: durationVar("RESCADE_LOG_RETENTION", DEFAULT_LOG_RETENTION),

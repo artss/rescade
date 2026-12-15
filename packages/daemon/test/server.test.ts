@@ -25,7 +25,7 @@ const run: RunRecord = {
 };
 const restoreRun: RunRecord = {
   id: 8,
-  restore: { repo: "a", snapshot: "c8b33f97", paths: ["/home/f"], target: "/restore/c8b33f97" },
+  restore: { repo: "a", snapshot: "c8b33f97", paths: ["/home/f"], target: "/", toSource: "home", allowNonEmpty: true },
   trigger: "manual",
   status: "running",
   startedAt: 3000,
@@ -72,6 +72,7 @@ const status: DaemonStatus = {
     editable: true,
   },
   restoreDir: "/restore",
+  restoreToSource: true,
 };
 
 let dir: string;
@@ -97,6 +98,7 @@ sources:
     tags: [docs, srv]
     one-file-system: true
     exclude-caches: true
+  db: { type: postgres, host: db.local, user: app, password: hunter3, databases: [app, wiki], tags: [pg] }
 cascades:
   daily:
     group: nightly
@@ -117,6 +119,7 @@ cascades:
       - prune: { repo: a, max-unused: 5% }
       - check: { repo: a, read-data-subset: 1/10 }
       - copy: { from: a, to: b }
+      - backup: { source: db, repo: a }
 notifications:
   ops: { url: "telegram://1:x@telegram?chats=1" }
   broken: { url: "telegram://1:x@telegram?chats=nowhere" }
@@ -276,19 +279,38 @@ describe("response schemas", () => {
         label: "backup docs -> b",
         name: null,
         source: "docs",
+        sourceType: "files",
         repo: "b",
         include: ["/srv/docs", "/srv/wiki"],
         exclude: ["**/.cache"],
         tags: ["docs", "srv", "nightly"],
         oneFileSystem: true,
         excludeCaches: true,
+        server: null,
+        databases: null,
       },
       { type: "retain", label: "retain a", name: null, repo: "a", retention: { daily: 7, within: "1m" } },
       { type: "prune", label: "prune a", name: null, repo: "a", maxUnused: "5%" },
       { type: "check", label: "check a", name: null, repo: "a", readDataSubset: "1/10" },
       { type: "copy", label: "copy a -> b", name: null, from: "a", to: "b" },
+      {
+        type: "backup",
+        label: "backup db -> a",
+        name: null,
+        source: "db",
+        sourceType: "postgres",
+        repo: "a",
+        include: [],
+        exclude: [],
+        tags: ["pg"],
+        oneFileSystem: false,
+        excludeCaches: false,
+        server: "app@db.local:5432",
+        databases: ["app", "wiki"],
+      },
     ]);
     expect(JSON.stringify(full)).not.toContain("hunter2");
+    expect(JSON.stringify(full)).not.toContain("hunter3");
   });
 });
 
@@ -374,6 +396,8 @@ describe("snapshots", () => {
 
 describe("restore", () => {
   const url = "/api/repos/a/snapshots/c8b33f97/restore";
+  /** The snapshot the fake repo has. */
+  const snapUrl = "/api/repos/a/snapshots/55555555/restore";
   const post = (body?: object, to = url) => call("POST", to, {}, body);
 
   it("starts a restore of the whole snapshot or of some paths", async () => {
@@ -403,6 +427,64 @@ describe("restore", () => {
     // Fastify drops unknown fields: the target is the daemon's to choose
     expect((await post({ target: "/elsewhere" })).status).toBe(202);
     expect(restoreRequests).toEqual([{ repo: "a", snapshot: "c8b33f97", paths: [] }]);
+  });
+
+  it("restores into a source of the snapshot's type, when the daemon allows it", async () => {
+    const on = await buildServer({ ...deps, runner: { ...deps.runner, restoreToSource: true } as unknown as ServerDeps["runner"] });
+    const post = async (body: object, to = snapUrl) => {
+      const res = await on.inject({ method: "POST", url: to, payload: body, headers: { host: HOST, authorization: `Bearer ${TOKEN}` } });
+      return { status: res.statusCode, body: res.json() as unknown };
+    };
+    try {
+      restoreRequests.length = 0;
+      expect((await post({ toSource: "home" })).status).toBe(202);
+      expect((await post({ toSource: "home", allowNonEmpty: true, paths: ["/home/f"] })).status).toBe(202);
+      // the snapshot is looked up: the run names it in full
+      expect(restoreRequests).toEqual([
+        { repo: "a", snapshot: SNAP, paths: [], toSource: "home", allowNonEmpty: false },
+        { repo: "a", snapshot: SNAP, paths: ["/home/f"], toSource: "home", allowNonEmpty: true },
+      ]);
+      expect(await post({ toSource: "db" })).toEqual({
+        status: 409,
+        body: { error: 'snapshot 55555555 is of type files, source "db" is postgres' },
+      });
+      expect(await post({ toSource: "nope" })).toEqual({ status: 404, body: { error: 'unknown source "nope"' } });
+      expect(await post({ toSource: "home" }, "/api/repos/a/snapshots/99999999/restore")).toEqual({
+        status: 404,
+        body: { error: 'no snapshot 99999999 in repo "a"' },
+      });
+      expect(restoreRequests).toHaveLength(2);
+    } finally {
+      await on.close();
+    }
+  });
+
+  it("refuses a restore into a source unless the daemon allows it, and allowNonEmpty without one", async () => {
+    const off = await buildServer({ ...deps, runner: { ...deps.runner, restoreToSource: false } as unknown as ServerDeps["runner"] });
+    try {
+      const res = await off.inject({
+        method: "POST",
+        url,
+        payload: { toSource: "home" },
+        headers: { host: HOST, authorization: `Bearer ${TOKEN}` },
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error).toMatch(/--restore-to-source or RESCADE_RESTORE_TO_SOURCE=1/);
+    } finally {
+      await off.close();
+    }
+    expect(await post({ allowNonEmpty: true })).toEqual({ status: 400, body: { error: "allowNonEmpty goes with toSource" } });
+  });
+
+  it("takes latest: the newest snapshot, of the named source when there is one", async () => {
+    restoreRequests.length = 0;
+    expect((await post({}, "/api/repos/a/snapshots/latest/restore")).status).toBe(202);
+    expect(restoreRequests).toEqual([{ repo: "a", snapshot: SNAP, paths: [] }]);
+    expect(await post({ source: "home" }, "/api/repos/a/snapshots/latest/restore")).toEqual({
+      status: 404,
+      body: { error: 'no snapshots of source "home" in repo "a"' },
+    });
+    expect(await post({ source: "home" }, snapUrl)).toEqual({ status: 404, body: { error: 'snapshot 55555555 is not of source "home"' } });
   });
 
   it("answers 409 when the daemon has no restore directory", async () => {

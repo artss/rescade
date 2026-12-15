@@ -1,13 +1,18 @@
 #!/usr/bin/env node
+import path from "node:path";
 import { parseArgs } from "node:util";
 import {
   checkResticVersion,
+  checkSources,
+  dumpVersionWarning,
   formatDiagnostic,
   formatDuration,
   loadConfig,
   parseDuration,
   runCascade,
   type RunEvent,
+  type Severity,
+  type SourceTools,
 } from "@rescade/core";
 import { ApiClient, ClientError, resolveConnection } from "./client.js";
 import { logLine, RUN_EXIT, stepLine } from "./output.js";
@@ -31,8 +36,8 @@ import {
 const HELP = `rescade - cascades of restic commands
 
 Usage:
-  rescade validate [--config-dir <path>] [--allow-missing-env] [--json]
-  rescade run --local <cascade> [--config-dir <path>] [--restic <path>]
+  rescade validate [--config-dir <path>] [--allow-missing-env] [--online] [--json]
+  rescade run --local <cascade> [--config-dir <path>] [--restic <path>] [--pg-bin-dir <path>]
 
   through the daemon:
   rescade run <cascade> [--detach]    start a cascade and follow it (Ctrl+C cancels it)
@@ -47,18 +52,33 @@ Usage:
   rescade repos                       repo state and who holds them
   rescade snapshots <repo>            snapshots of a repo, newest first
   rescade ls <repo> <snapshot> [path] what is in a directory of a snapshot (default /)
-  rescade restore <repo> <snapshot> [path...] [--detach]
+  rescade restore <repo> <snapshot|latest> [path...] [--source <name>] [--detach]
                                       restore the snapshot, or only these paths, into the daemon's
                                       restore directory: <restore-dir>/<short id>/<full path>
+  rescade restore <repo> <snapshot|latest> [path...] --to-source <name> --yes [--allow-non-empty]
+                                      restore into the source itself, over what is there: files to
+                                      their paths, database dumps loaded into its server (the daemon
+                                      needs --restore-to-source)
 
 Options:
   --config-dir <path>   directory with *.yaml files, or a single file
                         (default: $RESCADE_CONFIG_DIR, then ./config)
   --allow-missing-env   validate: report unset \${VAR} as warnings instead of errors
+  --online              validate: also connect to the sources that can be checked (postgres): login,
+                        databases, server version against the bundled pg_dump; one that does not
+                        answer is a warning
+  --pg-bin-dir <path>   validate --online, run --local: directory with psql, pg_dump and pg_dumpall
+                        (default: $RESCADE_PG_BIN_DIR, then PATH)
   --json                machine-readable output
   --local               run: run the cascade in this process, without the daemon
   --restic <path>       run --local: restic binary (default: $RESCADE_RESTIC, then restic)
   --detach              run, rerun, restore: only start the run and print its id
+  --source <name>       restore: the snapshot must be of this source; latest = its newest snapshot
+                        (needed for latest when the repo holds snapshots of several sources)
+  --to-source <name>    restore: into this source instead of the restore directory; latest is then
+                        its newest snapshot unless --source names another
+  --yes                 restore --to-source: yes, overwrite the source's files or databases
+  --allow-non-empty     restore --to-source: also when the files or databases hold something
   --url <url>           the daemon (default: $RESCADE_URL, then http://127.0.0.1:8765)
   --token-file <path>   API token (default: $RESCADE_TOKEN, $RESCADE_TOKEN_FILE,
                         then ~/.config/rescade/token)
@@ -66,15 +86,17 @@ Options:
   -V, --version         show the version of rescade
 
 Environment:
-  RESCADE_REPO_CHECK_TIMEOUT   run --local: how long to wait for a repo to answer before a step,
+  RESCADE_DATA_DIR             run --local: dumps of several databases are put together in its staging
+                               directory, as the daemon does (default: /var/lib/rescade)
+  RESCADE_REPO_CHECK_TIMEOUT   run --local, validate --online: how long to wait for a repo or a source to answer,
                                e.g. "30s" or "5m" (default: 2m)
 
 Exit codes:
-  validate  0 valid, 1 config has errors, 2 bad usage
+  validate  0 valid, 1 config has errors (with --online also: a source failed its check), 2 bad usage
   run       0 success, 3 warning, 1 failed, interrupted or config errors, 130 cancelled,
             75 skipped (repos busy or the cascade already running), 2 bad usage
   rerun     as run; 1 also when the run cannot be rerun
-  restore   0 success, 1 failed or interrupted, 130 cancelled, 2 bad usage
+  restore   0 success, 3 warning, 1 failed or interrupted, 130 cancelled, 2 bad usage
   reload    0 reloaded, 1 the config has errors (the daemon keeps the old one) or no connection
   others    0 done, 1 error from the daemon or no connection, 2 bad usage
 `;
@@ -84,6 +106,27 @@ function usageError(e: unknown): number {
   return 2;
 }
 
+/** RESCADE_REPO_CHECK_TIMEOUT: undefined when unset, "bad" (reported) when it is not a duration. */
+function readCheckTimeout(): number | undefined | "bad" {
+  const text = process.env.RESCADE_REPO_CHECK_TIMEOUT;
+  if (text === undefined || text === "") return undefined;
+  try {
+    return parseDuration(text);
+  } catch {
+    console.error(`rescade: RESCADE_REPO_CHECK_TIMEOUT: expected a duration such as "30s" or "5m", got "${text}"`);
+    return "bad";
+  }
+}
+
+/** Where the PostgreSQL client programs are: --pg-bin-dir, then RESCADE_PG_BIN_DIR, then PATH. */
+function pgTools(flag: string | undefined): SourceTools {
+  const dir = flag ?? process.env.RESCADE_PG_BIN_DIR;
+  return dir === undefined || dir === "" ? {} : { pgBinDir: dir };
+}
+
+/** run --local: the daemon's staging directory (dumps of several databases), under RESCADE_DATA_DIR. */
+const localStagingDir = (): string => path.join(process.env.RESCADE_DATA_DIR || "/var/lib/rescade", "staging");
+
 async function validate(argv: string[]): Promise<number> {
   let parsed;
   try {
@@ -92,6 +135,8 @@ async function validate(argv: string[]): Promise<number> {
       options: {
         "config-dir": { type: "string" },
         "allow-missing-env": { type: "boolean", default: false },
+        online: { type: "boolean", default: false },
+        "pg-bin-dir": { type: "string" },
         json: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
@@ -106,11 +151,38 @@ async function validate(argv: string[]): Promise<number> {
     return 0;
   }
 
+  if (values.online && values["allow-missing-env"]) {
+    console.error("rescade: --online needs every variable set; it cannot go with --allow-missing-env");
+    return 2;
+  }
+  const checkTimeout = readCheckTimeout();
+  if (checkTimeout === "bad") return 2;
+
   const target = values["config-dir"] ?? process.env.RESCADE_CONFIG_DIR ?? "config";
   const result = await loadConfig({
     path: target,
     missingEnv: values["allow-missing-env"] ? "warn" : "error",
   });
+  const online: string[] = [];
+  if (values.online && result.ok && result.config) {
+    const checked = await checkSources(result.config, {
+      tools: pgTools(values["pg-bin-dir"]),
+      env: process.env,
+      ...(checkTimeout === undefined ? {} : { timeoutMs: checkTimeout }),
+    });
+    for (const [name, r] of checked.results) {
+      const at = result.origins[`sources/${name}`];
+      const add = (severity: Severity, message: string) =>
+        result.diagnostics.push({ severity, message: `source "${name}": ${message}`, ...(at ?? {}) });
+      if (r.ok) {
+        if (r.info !== undefined) online.push(`source "${name}": ${r.info}`);
+        r.warnings.forEach((w) => add("warning", w));
+      } else {
+        add(r.problem === "error" ? "error" : "warning", r.reason);
+      }
+    }
+    result.ok = !result.diagnostics.some((d) => d.severity === "error");
+  }
 
   if (values.json) {
     const { config, ...rest } = result;
@@ -124,6 +196,7 @@ async function validate(argv: string[]): Promise<number> {
   const errors = result.diagnostics.filter((d) => d.severity === "error").length;
   const warnings = result.diagnostics.length - errors;
   if (result.ok && result.config) {
+    for (const line of online) console.log(line);
     const s = summarize(result.config)!;
     const w = warnings > 0 ? `, ${warnings} warning${warnings === 1 ? "" : "s"}` : "";
     console.log(
@@ -144,6 +217,7 @@ async function run(argv: string[]): Promise<number> {
         "config-dir": { type: "string" },
         local: { type: "boolean", default: false },
         restic: { type: "string" },
+        "pg-bin-dir": { type: "string" },
         detach: { type: "boolean", default: false },
         json: { type: "boolean", default: false },
         ...CONNECTION_OPTIONS,
@@ -168,16 +242,8 @@ async function run(argv: string[]): Promise<number> {
     return runRemote(await connect(values), cascadeName, values.detach, values.json);
   }
 
-  let repoCheckTimeoutMs: number | undefined;
-  const checkTimeout = process.env.RESCADE_REPO_CHECK_TIMEOUT;
-  if (checkTimeout !== undefined && checkTimeout !== "") {
-    try {
-      repoCheckTimeoutMs = parseDuration(checkTimeout);
-    } catch {
-      console.error(`rescade: RESCADE_REPO_CHECK_TIMEOUT: expected a duration such as "30s" or "5m", got "${checkTimeout}"`);
-      return 2;
-    }
-  }
+  const repoCheckTimeoutMs = readCheckTimeout();
+  if (repoCheckTimeoutMs === "bad") return 2;
 
   const target = values["config-dir"] ?? process.env.RESCADE_CONFIG_DIR ?? "config";
   const loaded = await loadConfig({ path: target });
@@ -197,6 +263,8 @@ async function run(argv: string[]): Promise<number> {
   const restic = values.restic ?? process.env.RESCADE_RESTIC ?? "restic";
   const version = await checkResticVersion(restic, process.env);
   if (version.warning !== undefined) console.error(`rescade: warning: ${version.warning}`);
+  const dumps = dumpVersionWarning(version, loaded.config);
+  if (dumps !== undefined) console.error(`rescade: warning: ${dumps}`);
 
   // first Ctrl+C: SIGTERM to the running step and wait; second: leave at once
   const ac = new AbortController();
@@ -229,6 +297,7 @@ async function run(argv: string[]): Promise<number> {
     env: process.env,
     signal: ac.signal,
     repoCheckTimeoutMs,
+    tools: { ...pgTools(values["pg-bin-dir"]), stagingDir: localStagingDir() },
     onEvent,
   });
   console.log(`cascade "${cascadeName}": ${result.status} in ${formatDuration(result.finishedAt - result.startedAt)}`);
@@ -276,6 +345,10 @@ async function restore(argv: string[]): Promise<number> {
       options: {
         detach: { type: "boolean", default: false },
         json: { type: "boolean", default: false },
+        source: { type: "string" },
+        "to-source": { type: "string" },
+        yes: { type: "boolean", default: false },
+        "allow-non-empty": { type: "boolean", default: false },
         ...CONNECTION_OPTIONS,
         help: { type: "boolean", short: "h", default: false },
       },
@@ -291,7 +364,7 @@ async function restore(argv: string[]): Promise<number> {
   }
   const [repo, snapshot, ...paths] = positionals;
   if (repo === undefined || snapshot === undefined) {
-    console.error("rescade: restore needs a repo, a snapshot id and optionally paths");
+    console.error("rescade: restore needs a repo, a snapshot id (or latest) and optionally paths");
     return 2;
   }
   const relative = paths.find((p) => !p.startsWith("/"));
@@ -299,7 +372,29 @@ async function restore(argv: string[]): Promise<number> {
     console.error(`rescade: paths to restore are absolute paths in the snapshot, got "${relative}"`);
     return 2;
   }
-  return restoreRemote(await connect(values), repo, snapshot, paths, values.detach, values.json);
+  const toSource = values["to-source"];
+  if (toSource === undefined && (values.yes || values["allow-non-empty"])) {
+    console.error("rescade: --yes and --allow-non-empty go with --to-source");
+    return 2;
+  }
+  if (toSource !== undefined && !values.yes) {
+    console.error(
+      `rescade: restoring into source "${toSource}" overwrites its files or databases; add --yes if that is what you want`,
+    );
+    return 2;
+  }
+  return restoreRemote(
+    await connect(values),
+    repo,
+    snapshot,
+    {
+      paths,
+      ...(values.source === undefined ? {} : { source: values.source }),
+      ...(toSource === undefined ? {} : { toSource, allowNonEmpty: values["allow-non-empty"] }),
+    },
+    values.detach,
+    values.json,
+  );
 }
 
 const CONNECTION_OPTIONS = {

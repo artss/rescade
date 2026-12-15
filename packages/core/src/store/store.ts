@@ -13,7 +13,11 @@ export interface RestoreRecord {
   snapshot: string;
   /** Empty: the whole snapshot. */
   paths: string[];
+  /** The directory; for a restore into a source, where it is (`/` for files, `user@host:port`). */
   target: string;
+  /** Restored into this source rather than the restore directory. */
+  toSource?: string;
+  allowNonEmpty?: boolean;
 }
 
 /** A run of a cascade (`cascade`) or a restore (`restore`). */

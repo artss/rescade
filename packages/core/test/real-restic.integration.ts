@@ -17,6 +17,7 @@ import {
   type Step,
 } from "../src/index.js";
 import { repo } from "./helpers/fake.js";
+import { FakePg } from "./helpers/fake-pg.js";
 
 const RESTIC = process.env.RESCADE_RESTIC ?? "restic";
 const isRoot = process.getuid?.() === 0;
@@ -109,7 +110,7 @@ describe("with real restic", () => {
 
     const snaps = snapshots("a");
     expect(snaps).toHaveLength(1); // retention: last 1
-    expect(snaps[0]?.tags?.sort()).toEqual(["it", "manual"]);
+    expect(snaps[0]?.tags?.sort()).toEqual(["it", "manual", "source:s", "type:files"]);
     expect(snapshots("b")).toHaveLength(1);
     expect(polynomial("b")).toBe(polynomial("a"));
   });
@@ -121,7 +122,7 @@ describe("with real restic", () => {
 
     const list = await listSnapshots(ctx, "c");
     if (!list.ok) throw new Error(list.reason);
-    expect(list.value[0]).toMatchObject({ id, shortId: id.slice(0, 8), paths: [src], tags: ["it"], files: 2 });
+    expect(list.value[0]).toMatchObject({ id, shortId: id.slice(0, 8), paths: [src], tags: ["source:s", "type:files", "it"], files: 2 });
     expect(list.value[0]?.size).toBeGreaterThan(0);
 
     const top = await listDir(ctx, "c", id.slice(0, 8), src);
@@ -151,7 +152,7 @@ describe("with real restic", () => {
     const restoreDir = path.join(dir, "restore");
     await mkdir(restoreDir);
     const target = path.join(restoreDir, id.slice(0, 8));
-    const restore = (paths: string[]) => runRestore(cfg, restoreStep({ repo: "c", snapshot: id.slice(0, 8), paths }, restoreDir), { restic: RESTIC, env });
+    const restore = (paths: string[]) => runRestore(cfg, restoreStep({ repo: "c", snapshot: id.slice(0, 8), paths }, { restoreDir }), { restic: RESTIC, env });
     const files = async () =>
       (await readdir(target, { recursive: true, withFileTypes: true }))
         .filter((e) => e.isFile())
@@ -183,7 +184,7 @@ describe("with real restic", () => {
       status: "failed",
       reason: expect.stringMatching(/has none of the given paths$/),
     });
-    const unknown = await runRestore(cfg, restoreStep({ repo: "c", snapshot: "0123456789abcdef" }, restoreDir), { restic: RESTIC, env });
+    const unknown = await runRestore(cfg, restoreStep({ repo: "c", snapshot: "0123456789abcdef" }, { restoreDir }), { restic: RESTIC, env });
     expect(unknown.reason).toMatch(/no matching ID found for prefix "0123456789abcdef"/);
   });
 
@@ -254,5 +255,101 @@ describe("with real restic", () => {
     expect(result.steps[0]?.status).toBe("failed");
     expect(result.steps[0]?.reason).toMatch(/^restic backup failed \(exit code 1\): Fatal: /);
     expect(result.steps[0]?.reason).not.toContain("{");
+  });
+
+  describe("postgres sources, with stand-ins for pg_dump", () => {
+    let pg: FakePg;
+    beforeAll(async () => {
+      pg = await FakePg.create();
+    });
+    afterAll(async () => {
+      await pg?.remove();
+    });
+
+    async function dumpRun(databases: string[] | "all", extraEnv: Record<string, string> = {}, signal?: AbortSignal) {
+      const cfg = config([{ type: "backup", source: "db", repo: "c", tags: [] }]);
+      cfg.sources.db = { type: "postgres", host: "db.local", port: 5432, user: "app", password: "pgpw", databases, tags: [] };
+      return runCascade(cfg, "c", {
+        restic: RESTIC,
+        env: { ...env, ...pg.env({ FAKE_PG_DATABASES: "postgres,app,wiki", ...extraEnv }) },
+        killGraceMs: 2000,
+        tools: { pgBinDir: pg.binDir, stagingDir: path.join(dir, "staging") },
+        ...(signal === undefined ? {} : { signal }),
+      });
+    }
+    const resticC = (args: string[]) =>
+      execFileSync(RESTIC, args, { env: { ...env, RESTIC_REPOSITORY: path.join(dir, "c"), RESTIC_PASSWORD: "pw-c" } }).toString();
+
+    it("streams one database into /<source>/<db>.sql", async () => {
+      const result = await dumpRun(["app"]);
+      expect(result.steps[0]).toMatchObject({ status: "success" });
+      const latest = JSON.parse(resticC(["snapshots", "--json", "--latest", "1", "--tag", "source:db"])) as Array<{ paths: string[]; tags: string[] }>;
+      expect(latest[0]).toMatchObject({ paths: ["/db/app.sql"], tags: ["source:db", "type:postgres"] });
+      expect(resticC(["ls", "latest"]).trim().split("\n").slice(1)).toEqual(["/db", "/db/app.sql"]);
+      expect(resticC(["dump", "latest", "/db/app.sql"])).toMatch(/^-- dump of app at db\.local\n/);
+    });
+
+    it("fails with pg_dump's error and saves no snapshot when the dump fails", async () => {
+      const before = snapshots("c").length;
+      const result = await dumpRun(["app"], { FAKE_PG_DUMP_FAIL: "app" });
+      expect(result.status).toBe("failed");
+      expect(result.steps[0]).toMatchObject({
+        status: "failed",
+        exitCode: 1,
+        reason: "pg_dump failed (exit code 1): query failed: ERROR:  permission denied for table secret",
+      });
+      expect(snapshots("c")).toHaveLength(before);
+    });
+
+    it("backs up several databases from the staging directory, with the parent snapshot the next time", async () => {
+      const first = await dumpRun(["app", "wiki"]);
+      expect(first.steps[0]).toMatchObject({ status: "success" });
+      expect(resticC(["ls", "latest"]).trim().split("\n").slice(1)).toEqual(["/db", "/db/app.sql", "/db/wiki.sql"]);
+      const second = await dumpRun(["app", "wiki"]);
+      // the dumps are new files every time: "changed" against the parent snapshot, not "new"
+      expect(second.steps[0]?.summary).toMatchObject({ files_new: 0, files_changed: 2 });
+    });
+
+    it("stops pg_dump and restic when cancelled mid-dump", async () => {
+      const before = snapshots("c").length;
+      const dumpsOf = () => pg.calls().filter((c) => c.program === "pg_dump" && c.args[0] !== "--version");
+      const earlier = dumpsOf().length;
+      const ac = new AbortController();
+      const started = (async () => {
+        while (dumpsOf().length === earlier) await new Promise((r) => setTimeout(r, 20));
+        await new Promise((r) => setTimeout(r, 300));
+        ac.abort();
+      })();
+      const result = await dumpRun(["app"], { FAKE_PG_HANG: "pg_dump" }, ac.signal);
+      await started;
+      expect(result.status).toBe("cancelled");
+      // restic kills its dump command itself (SIGKILL), so it may never see SIGTERM; it must be gone either way
+      expect(dumpsOf().slice(earlier).map((c) => FakePg.alive(c.pid))).toEqual([false]);
+      expect(snapshots("c")).toHaveLength(before);
+    });
+
+    it("retains by source and treats snapshots without the tag as before", async () => {
+      const cRepo = { RESTIC_REPOSITORY: path.join(dir, "k"), RESTIC_PASSWORD: "pw-k" };
+      const k = (args: string[]) => execFileSync(RESTIC, args, { env: { ...env, ...cRepo } }).toString();
+      k(["init", "-q"]);
+      // from before the tags: two of src, one of another directory
+      k(["backup", "-q", src]);
+      k(["backup", "-q", src]);
+      k(["backup", "-q", path.join(src, "sub")]);
+      const cfg = config([
+        { type: "backup", source: "s", repo: "k", tags: [] },
+        { type: "backup", source: "s", repo: "k", tags: ["extra"] },
+        { type: "retain", repo: "k" },
+      ], { k: repo(path.join(dir, "k"), { retention: { last: 1 } }) });
+      const result = await runCascade(cfg, "c", { restic: RESTIC, env });
+      expect(result.status).toBe("success");
+      const left = JSON.parse(k(["snapshots", "--json"])) as Array<{ paths: string[]; tags?: string[] }>;
+      // the source keeps one, whatever its other tags; the untagged ones of src went with the tagged src ones,
+      // as they would have before; the one of src/sub stays, alone in its group
+      expect(left.map((s) => [s.paths, s.tags ?? []])).toEqual([
+        [[path.join(src, "sub")], []],
+        [[src], ["source:s", "type:files", "it", "extra"]],
+      ]);
+    });
   });
 });
