@@ -88,7 +88,8 @@ CLI `notify-test`. В тестах фейковый shoutrrr `packages/daemon/te
 `guide/*` пишутся руками, `reference/config.md` генерирует `scripts/config-reference.ts` из `configJsonSchema()`
 (описания из `DESCRIPTIONS`), тест `scripts/config-reference.test.ts` сверяет файл со схемой.
 
-Проверено на Linux: `pnpm test:integration` (restic 0.19.1 с релиза), образ с bind mount настоящих каталогов
+Проверено на Linux: `pnpm test:integration` (restic 0.19.1 и 0.20.0 с релиза; в образе 0.20.0 и клиент PostgreSQL 19),
+`pnpm test:pg` (серверы 10, 16, 19, образ через `RESCADE_IMAGE`), образ с bind mount настоящих каталогов
 под `/host` (backup файлов только для root, родительский снапшот при повторе, `copy` с `from`, restore со снятием префикса,
 SIGHUP, `interrupted` после `docker stop` и после `kill -9`). Релиз из CI: тег `v0.1.0`, публичный образ
 `ghcr.io/artss/rescade:0.1.0` для amd64 и arm64, `rescade --version` в нём `0.1.0`.
@@ -98,6 +99,7 @@ SIGHUP, `interrupted` после `docker stop` и после `kill -9`). Рел�
     pnpm install
     pnpm test                # vitest, все пакеты (с фейковым restic)
     pnpm test:integration    # с настоящим restic ($RESCADE_RESTIC или из PATH), ~30 с
+    pnpm test:pg             # postgres-источники на серверах 10/16/19 в Docker (RESCADE_PG_VERSIONS, RESCADE_IMAGE), ~1 мин
     pnpm build               # сборка (project references, потом vite для web), нужна перед запуском CLI
     pnpm --filter @rescade/web dev   # UI на vite с прокси /api на демон ($RESCADE_URL)
     pnpm validate:example    # собирает и валидирует examples/config
@@ -222,5 +224,10 @@ SIGHUP, `interrupted` после `docker stop` и после `kill -9`). Рел�
   абсолютный.
 - `restic forget --dry-run --json`: массив групп, у группы без удалений `"remove": null`; в `snapshots --json` у
   снапшота без тегов поля `tags` нет.
+- `pg_dump` новой версии пишет то, чего старый сервер не знает: `SET transaction_timeout` (< 17), в `pg_dumpall`
+  ещё `CREATE DATABASE … LOCALE_PROVIDER` (< 15, `template1` после `DROP` не пересоздаётся). `pg_dumpall --clean`
+  под `postgres` всегда даёт ошибки `current user cannot be dropped` и `role "postgres" already exists`, поэтому
+  `all.sql` с `ON_ERROR_STOP` не накатывается. `scripts/pg-test.sh` монтирует `node_modules` хоста в контейнер
+  на Debian (glibc), не на Alpine.
 - Описание в `DESCRIPTIONS` или пометка в `REFS` (`jsonschema.ts`) по несуществующему пути бросает при построении схемы: переименование
   поля в zod без правки описаний ловит тест ядра.

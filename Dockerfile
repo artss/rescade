@@ -1,4 +1,5 @@
-# rescade: the daemon (entrypoint), the CLI, the web UI, restic and shoutrrr (notifications) in one image.
+# rescade: the daemon (entrypoint), the CLI, the web UI, restic, shoutrrr (notifications) and the PostgreSQL client
+# (postgres sources) in one image.
 
 # the build gives plain JS (no native modules), so it runs on the build machine's platform, not emulated
 FROM --platform=$BUILDPLATFORM node:26-alpine AS build
@@ -24,11 +25,11 @@ RUN if [ -n "$VERSION" ]; then node scripts/version.mjs set "$VERSION"; fi \
 
 # restic from its release, checked against the published sums (distribution packages can be older than 0.17)
 FROM --platform=$BUILDPLATFORM alpine:3.22 AS restic
-ARG RESTIC_VERSION=0.19.1
+ARG RESTIC_VERSION=0.20.0
 ARG TARGETARCH
 RUN case "$TARGETARCH" in \
-      amd64) sum=f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c ;; \
-      arm64) sum=a5f64aaab53d51e311fa3829124c5b703f2d14cf187d8640b6be3b2b49376465 ;; \
+      amd64) sum=0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7 ;; \
+      arm64) sum=1188daded239bccb5952a01d2ad33e77a0d3dc34f9d9fc1e7fdda618d44938ef ;; \
       *) echo "no restic checksum for $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && wget -qO /tmp/restic.bz2 "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_${TARGETARCH}.bz2" \
@@ -52,14 +53,23 @@ RUN case "$TARGETARCH" in \
  && install -m 755 /tmp/shoutrrr/shoutrrr /usr/local/bin/shoutrrr \
  && wget -qO /tmp/shoutrrr-LICENSE "https://raw.githubusercontent.com/nicholas-fedor/shoutrrr/v${SHOUTRRR_VERSION}/LICENSE.md"
 
+# the PostgreSQL license, for the client below (the Alpine package does not carry it)
+FROM --platform=$BUILDPLATFORM alpine:3.22 AS pglicense
+ARG PG_MAJOR=19
+RUN wget -qO /tmp/postgresql-COPYRIGHT "https://raw.githubusercontent.com/postgres/postgres/REL_${PG_MAJOR}_STABLE/COPYRIGHT"
+
 FROM node:26-alpine
-# tini reaps orphaned grandchildren of steps; openssh-client for sftp; tzdata for cascade time zones
-RUN apk add --no-cache tini openssh-client ca-certificates tzdata
+# tini reaps orphaned grandchildren of steps; openssh-client for sftp; tzdata for cascade time zones;
+# the PostgreSQL client of the latest major version dumps postgres sources (pg_dump reads older servers, not newer)
+ARG PG_MAJOR=19
+RUN apk add --no-cache tini openssh-client ca-certificates tzdata "postgresql${PG_MAJOR}-client"
 COPY --from=restic /usr/local/bin/restic /usr/local/bin/restic
-# restic's BSD-2-Clause and shoutrrr's MIT ask for their licenses next to the binaries; ours ships with NOTICE
+# restic's BSD-2-Clause, shoutrrr's MIT and the PostgreSQL License ask for their licenses next to the binaries;
+# ours ships with NOTICE
 COPY --from=restic /tmp/restic-LICENSE /usr/share/licenses/restic/LICENSE
 COPY --from=shoutrrr /usr/local/bin/shoutrrr /usr/local/bin/shoutrrr
 COPY --from=shoutrrr /tmp/shoutrrr-LICENSE /usr/share/licenses/shoutrrr/LICENSE
+COPY --from=pglicense /tmp/postgresql-COPYRIGHT /usr/share/licenses/postgresql/COPYRIGHT
 COPY LICENSE NOTICE /usr/share/licenses/rescade/
 COPY --from=build /out/daemon /opt/rescade/daemon
 COPY --from=build /out/cli /opt/rescade/cli

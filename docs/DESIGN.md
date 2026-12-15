@@ -372,6 +372,12 @@ Fastify (+ `@fastify/swagger`: OpenAPI по схемам маршрутов, `@f
   нетегированных из списка `remove`. Старые снапшоты `files` с теми же путями, что у новых тегированных, уходят по
   политике естественно. `--group-by host,tags` без фильтра не берём: старые снапшоты разных сетов с одинаковыми
   тегами попали бы в одну группу.
+- Проверено на настоящих серверах 10, 16 и 19 клиентом 19 (`pnpm test:pg`: `scripts/pg-test.sh` поднимает серверы
+  в Docker, тесты `*.pg.ts` идут в контейнере `scripts/pg-test/Dockerfile` с клиентами 17 и 19; `RESCADE_IMAGE`
+  ещё гоняет образ: `validate --online` и `run --local`). Ограничения старых серверов для восстановления: в каждом
+  дампе `SET transaction_timeout = 0;` (сервер < 17 его не знает), в `all.sql` `CREATE DATABASE … LOCALE_PROVIDER =
+  libc LOCALE = …` (сервер < 15 не принимает: `template1` удаляется и не создаётся заново). Дампы отдельных баз
+  ложатся на сервер 10 после удаления строки `transaction_timeout`.
 - Дальше (этап 5, не сделано): restore `rescade restore <repo> <id|latest> [path...] [--source] [--to-source <name>
   --yes [--allow-non-empty]]` через демон; без `--to-source` в каталог восстановления; `--to-source` только с флагом
   демона `--restore-to-source` / `RESCADE_RESTORE_TO_SOURCE=1` (иначе 409); снапшот без тега `type:` считается `files`.
@@ -408,7 +414,9 @@ Fastify (+ `@fastify/swagger`: OpenAPI по схемам маршрутов, `@f
 - Один образ: `rescaded` (точка входа), `rescade` (для `docker exec`), собранный веб-интерфейс и restic.
   Многоступенчатая сборка: pnpm-сборка, затем только prod-зависимости (`pnpm deploy --prod`) на `node:26-alpine`.
 - restic берётся бинарником с GitHub-релиза фиксированной версии со сверкой SHA-256 (в пакетах дистрибутивов
-  бывает старше 0.17). В образе также `openssh-client` (sftp, с `StrictHostKeyChecking accept-new` и
+  бывает старше 0.17; сейчас 0.20.0). Клиент PostgreSQL последней мажорной версии (`postgresql19-client` из Alpine,
+  лицензия в `/usr/share/licenses/postgresql`, `PG_MAJOR` в `Dockerfile`): `pg_dump` читает старые серверы, но не новее
+  себя. В образе также `openssh-client` (sftp, с `StrictHostKeyChecking accept-new` и
   `known_hosts` в `/var/lib/rescade`), `ca-certificates`, `tzdata`; `rclone` не входит.
 - PID 1 — `tini`: демон убивает группы процессов, но осиротевших внуков кто-то должен пожинать.
 - Процесс работает от root: restic должен читать любые файлы источников. Источники монтируются только для чтения.

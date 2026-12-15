@@ -65,6 +65,7 @@ cascades:
 ## Requirements
 
 - restic 0.17 or newer. Older versions do not report a missing repo or a wrong password with their own exit codes,
-  and rescade warns about them.
+  and rescade warns about them. PostgreSQL sources need restic 0.19 and the PostgreSQL client programs; the image
+  has both.
 - Node.js 26 or newer, unless you use the Docker image.
 - Linux. macOS works for development; Windows is not supported.

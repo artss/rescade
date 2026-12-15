@@ -1,8 +1,9 @@
 # PostgreSQL databases
 
 A `postgres` source dumps databases over the network with the PostgreSQL client programs (`psql`, `pg_dump`,
-`pg_dumpall`) and backs the dumps up into a restic repo. The Docker image ships the client of the latest major
-version; elsewhere put them in `PATH` or point `--pg-bin-dir` / `RESCADE_PG_BIN_DIR` at their directory.
+`pg_dumpall`) and backs the dumps up into a restic repo. The Docker image ships the client of PostgreSQL 19; elsewhere
+put them in `PATH` or point `--pg-bin-dir` / `RESCADE_PG_BIN_DIR` at their directory. The client must be at least as
+new as the server: `pg_dump` dumps older servers (tested down to PostgreSQL 10), never newer ones.
 
 ```yaml
 sources:
@@ -50,6 +51,19 @@ the step's log. Cancelling the run stops both restic and the dump.
 Before dumping, rescade connects with `psql` and checks the login, that the databases exist and that the server is not
 newer than the client (`pg_dump` refuses to dump a newer server): "server 19, bundled pg_dump 18" means the image
 needs an update. Backups need restic 0.19 or newer; the daemon and `run --local` warn about an older one.
+
+## Old servers
+
+A dump is written by the client in the image, so it is meant to be loaded into a server of its version or older back
+to the dumped one, with two limits for servers before PostgreSQL 17 and 15:
+
+- Every dump starts with `SET transaction_timeout = 0;`, a setting servers before 17 do not know. Loaded with `psql`
+  as it is, that line is an error and the rest goes on; with `-v ON_ERROR_STOP=1` the load stops there. Remove it
+  first: `sed '/^SET transaction_timeout = 0;$/d'`.
+- The dump of the whole cluster (`databases: all`) creates each database with `LOCALE_PROVIDER = libc LOCALE = ...`,
+  which servers before 15 do not take: loaded into one, the dump drops `template1`, fails to create it again and
+  stops at connecting to it, leaving the server without `template1`. Load such a dump into PostgreSQL 15 or newer (an
+  upgrade), and back up the databases of an older server by name, `databases: [a, b]`: those dumps load back into it.
 
 ## Checks before the first run
 
