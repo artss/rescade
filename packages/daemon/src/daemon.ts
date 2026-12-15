@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FastifyInstance } from "fastify";
@@ -7,6 +7,7 @@ import type { Logger } from "pino";
 import {
   checkResticVersion,
   checkSources,
+  dumpVersionWarning,
   formatDiagnostic,
   loadConfig,
   Runner,
@@ -123,6 +124,8 @@ export async function startDaemon(settings: Settings, logger: Logger, options: D
     const restic = await checkResticVersion(settings.restic, options.env);
     if (restic.warning !== undefined) logger.warn({ restic: settings.restic, version: restic.version }, restic.warning);
     else logger.info({ restic: settings.restic, version: restic.version }, "restic found");
+    const dumps = dumpVersionWarning(restic, config);
+    if (dumps !== undefined) logger.warn({ restic: settings.restic, version: restic.version }, dumps);
     logger.info({ repos: Object.keys(config.repos).length }, "checking repos");
     const warm = await warmUp(config, resticCtx, (repo, line) => logger.info({ repo }, line));
     for (const [repo, r] of warm.results) {
@@ -140,7 +143,11 @@ export async function startDaemon(settings: Settings, logger: Logger, options: D
       throw new StartupError("some repos cannot be used");
     }
 
-    const tools: SourceTools = settings.pgBinDir === undefined ? {} : { pgBinDir: settings.pgBinDir };
+    // dumps of several databases are put together here; whatever a killed daemon left is stale now
+    const stagingDir = path.join(settings.dataDir, "staging");
+    await rm(stagingDir, { recursive: true, force: true });
+    await mkdir(stagingDir, { recursive: true, mode: 0o700 });
+    const tools: SourceTools = { stagingDir, ...(settings.pgBinDir === undefined ? {} : { pgBinDir: settings.pgBinDir }) };
     const sources = await checkSources(config, {
       tools,
       env: options.env,

@@ -2,7 +2,7 @@
 // A stand-in for psql, pg_dump and pg_dumpall in tests: link it under those names (see helpers/fake-pg.ts).
 //
 // State in $FAKE_PG_STATE:
-//   calls.jsonl   one line per call: { program, args, password, sslmode, envKeys }
+//   calls.jsonl   one line per call: { program, pid, args, password, sslmode, envKeys }
 //   sigterm       created when a hanging call receives SIGTERM
 //
 // Switches (environment):
@@ -13,6 +13,9 @@
 //   FAKE_PG_PASSWORD=x                the password the server wants (default: any)
 //   FAKE_PG_DOWN=1                    the server refuses connections
 //   FAKE_PG_HANG=<program>            hang in <program> until signalled; SIGTERM exits with 143
+//   FAKE_PG_DUMP_FAIL=<db>            pg_dump of <db> fails (exit 1) after writing part of the dump
+//
+// pg_dump writes "-- dump of <db> at <host>" and a line per switch it got; pg_dumpall "-- dump of the cluster".
 import fs from "node:fs";
 import path from "node:path";
 
@@ -28,6 +31,7 @@ fs.appendFileSync(
   path.join(state, "calls.jsonl"),
   JSON.stringify({
     program,
+    pid: process.pid,
     args,
     password: env.PGPASSWORD ?? null,
     sslmode: env.PGSSLMODE ?? null,
@@ -56,14 +60,14 @@ if (env.FAKE_PG_HANG === program) {
 } else {
   connect();
   if (program === "psql") psql();
-  else fail(1, `${program}: the fake cannot do this yet`);
+  else dump();
 }
 
 function connect() {
   const host = option("host") ?? "localhost";
   const port = option("port") ?? "5432";
   const user = option("username") ?? "postgres";
-  const db = option("dbname") ?? user;
+  const db = option("dbname") ?? (program === "pg_dumpall" ? "postgres" : user);
   if (!args.includes("--no-password")) fail(2, `${program}: error: expected --no-password`);
   const where = `connection to server at "${host}" (10.0.0.1), port ${port} failed`;
   if (env.FAKE_PG_DOWN === "1") fail(2, `${program}: error: ${where}: Connection refused\n\tIs the server running on that host and accepting TCP/IP connections?`);
@@ -90,5 +94,22 @@ function psql() {
       fail(3, `psql: ERROR: the fake does not know: ${sql}`);
     }
   }
+  process.exit(0);
+}
+
+function dump() {
+  const host = option("host");
+  const db = option("dbname");
+  const lines = [program === "pg_dumpall" ? `-- dump of the cluster at ${host}` : `-- dump of ${db} at ${host}`];
+  for (const a of args) if (a === "--clean" || a === "--if-exists" || a.startsWith("--format=")) lines.push(`-- ${a}`);
+  lines.push("SELECT 1;");
+  const text = lines.map((l) => l + "\n").join("");
+  const file = option("file");
+  const write = (t) => (file === undefined ? process.stdout.write(t) : fs.appendFileSync(file, t));
+  if (env.FAKE_PG_DUMP_FAIL !== undefined && env.FAKE_PG_DUMP_FAIL === db) {
+    write(lines[0] + "\n");
+    fail(1, `${program}: error: query failed: ERROR:  permission denied for table secret`);
+  }
+  write(text);
   process.exit(0);
 }

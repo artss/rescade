@@ -24,6 +24,7 @@ export default defineConfig({
           { text: "Installation", link: "/guide/install" },
           { text: "Configuration", link: "/guide/configuration" },
           { text: "restic backends", link: "/guide/backends" },
+          { text: "PostgreSQL databases", link: "/guide/postgres" },
           { text: "How runs behave", link: "/guide/runs" },
           { text: "Restoring files", link: "/guide/restore" },
           { text: "Notifications", link: "/guide/notifications" },

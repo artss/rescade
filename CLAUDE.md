@@ -30,7 +30,7 @@ API под `/api`, остальные пути отдают собранный �
 `/api/repos/:name/snapshots[/:id/ls]`, CLI `snapshots` и `ls`, страница репо `pages/Repo.tsx` (состояние и снапшоты, ссылка с имени на `/repos`),
 снапшот деревом `components/SnapshotTree.tsx` (`@headless-tree`, подгрузка каталога при раскрытии, чекбоксы для restore, логика выбора в `selection.ts`); у шага backup поле
 `repo`, схема базы v2 с миграцией в `Store.open`). Бэкенды restic (`src/config/backends.ts`: префикс `path`, опции по бэкенду, конфликты `env`/`options` в парах
-`copy`/`from`; описание в `docs/guide/backends.md`). 373 теста vitest (проекты `node` и `web`), фейковый restic в `packages/core/test/fake-restic.mjs`, 9 интеграционных с настоящим restic
+`copy`/`from`; описание в `docs/guide/backends.md`). 389 тестов vitest (проекты `node` и `web`), фейковый restic в `packages/core/test/fake-restic.mjs`, 14 интеграционных с настоящим restic
 (проверено на 0.19.1), пример в `examples/config`.
 
 Шаги 1–7 из DESIGN.md сделаны. Шаг 8: `Dockerfile`, `.github/workflows/ci.yaml` (тесты, затем образ
@@ -54,7 +54,9 @@ API под `/api`, остальные пути отдают собранный �
 Источники PostgreSQL (в работе, ветка `feat/postgres-sources`, см. DESIGN.md): схема по `type` (`parseSource` в
 `config/schema.ts`, ключи чужого типа называются), реализации типов `packages/core/src/sources/` (`SourceType`: `check`,
 `backup`; реестр `sourceType()`, `checkSources`), `pg.ts` (аргументы и окружение клиентов, версии, разбор ошибок),
-`postgres.ts` (онлайн-проверка; backup ещё не сделан), общий разбор вывода шагов в `run/output.ts`. `--pg-bin-dir` /
+`postgres.ts` (онлайн-проверка и backup: стрим одной базы или `all`, несколько баз через `<dataDir>/staging/<repo>/<source>`),
+общий разбор вывода шагов в `run/output.ts`, `retain` по тегу `source:` и по-старому для нетегированных (`run/retain.ts`).
+Теги `source:`/`type:` у всех снапшотов (`snapshotTags`). Документация `docs/guide/postgres.md`, пример `examples/config/05-databases.yaml`. `--pg-bin-dir` /
 `RESCADE_PG_BIN_DIR` у демона и CLI, проверка источников при старте демона и в `validate --online`. В вебе валидатор
 выбирает вариант схемы по полю с одним значением (`type`). Фейковые `psql`/`pg_dump`/`pg_dumpall` —
 `packages/core/test/fake-pg.mjs` (`helpers/fake-pg.ts`, ссылки в `binDir`).
@@ -213,5 +215,12 @@ SIGHUP, `interrupted` после `docker stop` и после `kill -9`). Рел�
 - VitePress собирает Markdown как шаблоны Vue: `{{ ... }}` вне блоков кода (например, шаблоны homepage) надо оборачивать
   в `<code v-pre>`, а `<name>` писать только внутри кода, иначе это тег. Мёртвые ссылки между страницами валят сборку,
   якоря (`#...`) не проверяются.
+- restic 0.19 с `--stdin-from-command`: провал команды = код 130 и `context canceled` (не наша отмена), её stderr
+  строками `subprocess <полный путь к программе>: …`, причина в `command failed: exit status N`; команда в той же
+  группе процессов, при отмене restic добивает её SIGKILL раньше, чем она обработает SIGTERM. `--stdin-filename` с
+  каталогом в 0.18 не работает. Относительный путь в `restic backup` хранится как `/<путь>`, в `paths` снапшота —
+  абсолютный.
+- `restic forget --dry-run --json`: массив групп, у группы без удалений `"remove": null`; в `snapshots --json` у
+  снапшота без тегов поля `tags` нет.
 - Описание в `DESCRIPTIONS` или пометка в `REFS` (`jsonschema.ts`) по несуществующему пути бросает при построении схемы: переименование
   поля в zod без правки описаний ловит тест ядра.

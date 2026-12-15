@@ -130,3 +130,25 @@ export function pgFailure(stderrTail: string[]): string | undefined {
   const error = [...lines].reverse().find((l) => /^[\w.-]+: (error|fatal): /.test(l));
   return error === undefined ? lines.at(-1)?.trim() : error.replace(/^[\w.-]+: (error|fatal): /, "");
 }
+
+/**
+ * pg_dump of one database: plain SQL (restic deduplicates it; compressed it would not), with DROP ... IF EXISTS
+ * before each object so that a restore can replace what is there. Without `--file` it writes to stdout.
+ */
+export function pgDumpArgs(source: PostgresSource, database: string, file?: string): string[] {
+  return [
+    "--format=plain",
+    "--clean",
+    "--if-exists",
+    ...pgConnectionArgs(source, database),
+    ...(file === undefined ? [] : [`--file=${file}`]),
+  ];
+}
+
+/** pg_dumpall of the whole cluster: roles, tablespaces and every database, with DROP ... IF EXISTS. */
+export function pgDumpallArgs(source: PostgresSource): string[] {
+  return ["--clean", "--if-exists", ...pgConnectionArgs(source)];
+}
+
+/** Where a dump is in the snapshot of a source: `<source>/<database>.sql`, `<source>/all.sql` for the cluster. */
+export const dumpPath = (source: string, database: string | "all"): string => `${source}/${database}.sql`;

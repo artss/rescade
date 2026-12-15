@@ -1,4 +1,4 @@
-import type { BackupStep, CheckStep, FilesSource, PruneStep, Repo, Retention } from "../config/types.js";
+import type { BackupSource, BackupStep, CheckStep, FilesSource, PruneStep, Repo, Retention } from "../config/types.js";
 import type { EnsureResult } from "./ensure.js";
 import { runProcess, type ProcessResult, type Stream } from "./process.js";
 
@@ -91,18 +91,26 @@ export function execRestic(
   ctx: ResticContext,
   target: string,
   args: string[],
-  opts: { from?: string; timeoutMs?: number; onLine?: (stream: Stream, line: string) => void } = {},
+  opts: {
+    from?: string;
+    timeoutMs?: number;
+    onLine?: (stream: Stream, line: string) => void;
+    /** Instead of `ctx.env`: what restic starts from (a dump command started by restic gets it too). */
+    env?: Record<string, string | undefined>;
+    cwd?: string;
+  } = {},
 ): Promise<ProcessResult> {
   const repo = ctx.repos[target];
   if (!repo) throw new Error(`unknown repo "${target}"`);
   const from = opts.from === undefined ? undefined : ctx.repos[opts.from];
   if (opts.from !== undefined && !from) throw new Error(`unknown repo "${opts.from}"`);
 
-  const cmd = resticCommand(ctx.env, repo, args, from);
+  const cmd = resticCommand(opts.env ?? ctx.env, repo, args, from);
   return runProcess({
     command: ctx.binary,
     args: cmd.args,
     env: cmd.env,
+    ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }),
     timeoutMs: opts.timeoutMs,
     signal: ctx.signal,
     killGraceMs: ctx.killGraceMs,
@@ -121,15 +129,35 @@ export const catLockArgs = (id: string): string[] => ["cat", "lock", "--no-lock"
 /** With `fromRepo`, the source comes from RESTIC_FROM_REPOSITORY. */
 export const initArgs = (fromRepo: boolean): string[] => (fromRepo ? ["init", "--copy-chunker-params"] : ["init"]);
 
-export function backupArgs(source: FilesSource, step: BackupStep): string[] {
+/**
+ * The tags of a snapshot of `source`: `source:<name>` and `type:<type>` (what retain groups by and restore reads),
+ * then the source's own and the step's.
+ */
+export function snapshotTags(name: string, source: BackupSource, step: BackupStep): string[] {
+  return [...new Set([`source:${name}`, `type:${source.type}`, ...source.tags, ...step.tags])];
+}
+
+export const tagArgs = (tags: string[]): string[] => tags.flatMap((t) => ["--tag", t]);
+
+export function backupArgs(source: FilesSource, tags: string[]): string[] {
   const args = ["backup", "--json"];
   if (source.oneFileSystem) args.push("--one-file-system");
   if (source.excludeCaches) args.push("--exclude-caches");
   for (const pattern of source.exclude) args.push("--exclude", pattern);
-  for (const tag of new Set([...source.tags, ...step.tags])) args.push("--tag", tag);
+  args.push(...tagArgs(tags));
   // "--" so that a path starting with "-" is not read as a flag
   args.push("--", ...source.include);
   return args;
+}
+
+/** One snapshot whose content is what `command` writes to stdout, saved as `/<filename>`. */
+export function stdinBackupArgs(filename: string, tags: string[], command: string[]): string[] {
+  return ["backup", "--json", "--stdin-from-command", "--stdin-filename", filename, ...tagArgs(tags), "--", ...command];
+}
+
+/** A backup of `paths` relative to restic's working directory: they are stored as `/<path>` in the snapshot. */
+export function relativeBackupArgs(paths: string[], tags: string[]): string[] {
+  return ["backup", "--json", ...tagArgs(tags), "--", ...paths];
 }
 
 const KEEP: Array<[keyof Retention, string]> = [
@@ -143,14 +171,24 @@ const KEEP: Array<[keyof Retention, string]> = [
 ];
 
 /** `restic forget` by the repo's policy, without --prune (that is a separate step). */
-export function forgetArgs(retention: Retention): string[] {
-  const args = ["forget"];
+export function forgetArgs(retention: Retention, extra: string[] = []): string[] {
+  const args = ["forget", ...extra];
   for (const [key, flag] of KEEP) {
     const value = retention[key];
     if (value !== undefined) args.push(flag, String(value));
   }
   return args;
 }
+
+/** The policy applied to the snapshots of one source, whatever their paths and other tags. */
+export const forgetSourceArgs = (retention: Retention, source: string): string[] =>
+  forgetArgs(retention, ["--tag", `source:${source}`, "--group-by", "host"]);
+
+/** What the policy would remove with restic's default grouping (host, paths), as JSON. */
+export const forgetDryRunArgs = (retention: Retention): string[] => forgetArgs(retention, ["--dry-run", "--json"]);
+
+/** These snapshots, no policy. */
+export const forgetIdsArgs = (ids: string[]): string[] => ["forget", "--", ...ids];
 
 export function pruneArgs(step: PruneStep): string[] {
   return step.maxUnused === undefined ? ["prune"] : ["prune", "--max-unused", step.maxUnused];

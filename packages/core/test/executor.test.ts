@@ -42,10 +42,10 @@ describe("running a cascade", () => {
     ]);
     expect(fake.trace()).toEqual([
       "cat config /r/a", "init /r/a", "cat config /r/a", "backup /r/a",
-      "cat config /r/a", "forget /r/a",
+      "cat config /r/a", "snapshots /r/a", "forget /r/a",
       "cat config /r/a", "check /r/a",
       "cat config /r/a", "cat config sftp:host:/r/b", "init sftp:host:/r/b", "cat config sftp:host:/r/b", "copy sftp:host:/r/b",
-      "cat config sftp:host:/r/b", "forget sftp:host:/r/b",
+      "cat config sftp:host:/r/b", "snapshots sftp:host:/r/b",
     ]);
     expect(logs).toContain('0 info: repo "a" does not exist, initializing it');
     expect(logs).toContain('3 info: repo "b" does not exist, initializing it with the chunker parameters of "a"');
@@ -65,9 +65,10 @@ describe("running a cascade", () => {
     const { result, logs } = await run([backup, { type: "retain", repo: "b" }]);
     const calls = fake.calls();
     expect(calls.find((c) => c.cmd === "backup")?.args).toEqual([
-      "--json", "--one-file-system", "--exclude", "**/venv", "--tag", "auto", "--", "/etc", "/home",
+      "--json", "--one-file-system", "--exclude", "**/venv", "--tag", "source:s", "--tag", "type:files", "--tag", "auto", "--", "/etc", "/home",
     ]);
-    expect(calls.find((c) => c.cmd === "forget")?.args).toEqual(["--keep-weekly", "4", "--keep-within", "1y"]);
+    // b has no snapshots: nothing to forget
+    expect(calls.filter((c) => c.cmd === "forget")).toEqual([]);
     expect(result.steps[0]?.summary).toMatchObject({ files_new: 2, data_added: 2048 });
     expect(logs.some((l) => /^0 stdout: snapshot \w{8} saved: 2 new, 1 changed, 10 unmodified files, 2\.0 KiB added$/.test(l))).toBe(true);
     // progress lines are dropped

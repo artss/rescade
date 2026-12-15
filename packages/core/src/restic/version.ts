@@ -1,8 +1,12 @@
+import type { Config } from "../config/types.js";
 import { runProcess } from "./process.js";
 import { OWN_VARS } from "./restic.js";
 
 /** The oldest restic rescade works with: exit codes 10 (no repo) and 12 (wrong password) come from 0.17. */
 export const MIN_RESTIC_VERSION = "0.17.0";
+
+/** `--stdin-filename` with a directory (`<source>/<db>.sql`), which dumps of database sources use, came with 0.19. */
+export const MIN_RESTIC_VERSION_FOR_DUMPS = "0.19.0";
 
 const VERSION_TIMEOUT_MS = 10_000;
 
@@ -62,4 +66,15 @@ export async function checkResticVersion(binary: string, baseEnv: Record<string,
     };
   }
   return { version };
+}
+
+/** A warning when the config has database sources and restic is too old to back them up. */
+export function dumpVersionWarning(restic: ResticVersion, config: Config): string | undefined {
+  if (restic.version === undefined || !older(restic.version, MIN_RESTIC_VERSION_FOR_DUMPS)) return undefined;
+  const sources = Object.entries(config.sources).filter(([, s]) => s.type !== "files").map(([name]) => `"${name}"`);
+  if (sources.length === 0) return undefined;
+  return (
+    `restic ${restic.version} is older than ${MIN_RESTIC_VERSION_FOR_DUMPS}: backups of source${sources.length === 1 ? "" : "s"} ` +
+    `${sources.join(", ")} will fail (they need --stdin-filename with a directory)`
+  );
 }

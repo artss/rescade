@@ -117,15 +117,17 @@ export const FilesSourceSchema = z.strictObject({
 export const PG_SSLMODES = ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"] as const;
 
 /**
- * A database name. pg_dump and psql read a `--dbname` with "=" or a URI prefix as a connection string,
- * so such names are refused rather than passed on.
+ * A database name. pg_dump and psql read a `--dbname` with "=" or a URI prefix as a connection string, so such names
+ * are refused rather than passed on; the dump of a database is `<source>/<name>.sql` in the snapshot, so no "/",
+ * and "all" is the name of the whole cluster's dump.
  */
 const databaseName = z
   .string()
   .min(1)
-  .refine((v) => !v.includes("=") && !/^postgres(ql)?:\/\//i.test(v), {
-    error: 'a database name must not contain "=" or start with postgres://',
-  });
+  .refine((v) => !v.includes("=") && !v.includes("/") && !/^postgres(ql)?:\/\//i.test(v), {
+    error: 'a database name must not contain "=" or "/" or start with postgres://',
+  })
+  .refine((v) => v !== "all", { error: 'a database named "all" cannot be listed: its dump would be taken for the whole cluster\'s' });
 
 const PORT_RANGE = "expected a port number from 1 to 65535";
 

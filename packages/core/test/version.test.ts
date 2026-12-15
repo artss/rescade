@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { checkResticVersion, parseResticVersion } from "../src/index.js";
-import { FAKE_RESTIC, FakeState } from "./helpers/fake.js";
+import { checkResticVersion, dumpVersionWarning, parseResticVersion } from "../src/index.js";
+import { baseConfig, FAKE_RESTIC, FakeState } from "./helpers/fake.js";
 
 describe("parseResticVersion", () => {
   it("reads release and development builds", () => {
@@ -43,5 +43,18 @@ describe("checkResticVersion", () => {
     // the fake without its state directory exits with 2
     const failed = await checkResticVersion(FAKE_RESTIC, { PATH: process.env.PATH ?? "/usr/bin:/bin" });
     expect(failed.warning).toMatch(/version" failed with exit code 2: fake-restic: FAKE_RESTIC_STATE is not set$/);
+  });
+
+  it("warns about a restic older than 0.19 only when the config has database sources", () => {
+    const files = baseConfig();
+    const withDb = baseConfig();
+    withDb.sources.db = { type: "postgres", host: "h", port: 5432, user: "u", databases: ["a"], tags: [] };
+    expect(dumpVersionWarning({ version: "0.18.0" }, files)).toBeUndefined();
+    expect(dumpVersionWarning({ version: "0.19.0" }, withDb)).toBeUndefined();
+    expect(dumpVersionWarning({ version: "0.20.0" }, withDb)).toBeUndefined();
+    expect(dumpVersionWarning({}, withDb)).toBeUndefined();
+    expect(dumpVersionWarning({ version: "0.18.1" }, withDb)).toBe(
+      'restic 0.18.1 is older than 0.19.0: backups of source "db" will fail (they need --stdin-filename with a directory)',
+    );
   });
 });

@@ -100,12 +100,12 @@ function cli(args: string[], env: Record<string, string> = {}, onStdout?: (text:
 describe("the CLI through the daemon", () => {
   it("runs a cascade and follows it to the end", async () => {
     const r = await cli(["run", "daily"]);
-    expect(r.stderr).toBe("");
+    // rescade's own lines go to stderr, as the step's stderr does
+    expect(r.stderr).toBe("    rescade: no snapshots to forget\n");
     expect(r.code).toBe(0);
     const lines = r.stdout.trim().split("\n");
     expect(lines[0]).toMatch(/^run \d+ of "daily" started$/);
     expect(lines).toContain("==> [1/1] retain a");
-    expect(lines).toContain("    Applying Policy: keep 7 daily snapshots");
     expect(lines.some((l) => /^<== \[1\/1\] success in \d+/.test(l))).toBe(true);
     expect(lines.at(-1)).toMatch(/^cascade "daily": success in /);
   });
@@ -131,7 +131,7 @@ describe("the CLI through the daemon", () => {
     expect(show.stdout).toMatch(/<== \[1\] success in /);
 
     const log = await cli(["log", String(id), "--step", "1"]);
-    expect(log.stdout).toContain("    Applying Policy: keep 7 daily snapshots");
+    expect(log.stdout).toContain("    rescade: no snapshots to forget");
   });
 
   it("reloads the config and tells about errors in it", async () => {

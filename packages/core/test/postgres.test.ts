@@ -1,6 +1,8 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { Config, PostgresSource } from "../src/index.js";
-import { checkSources } from "../src/index.js";
+import type { Config, PostgresSource, RunOptions } from "../src/index.js";
+import { checkSources, runCascade } from "../src/index.js";
 import {
   isFatalConnectionError,
   parseCheckOutput,
@@ -12,6 +14,7 @@ import {
   serverMajor,
 } from "../src/sources/pg.js";
 import { checkPostgres } from "../src/sources/postgres.js";
+import { baseConfig, FAKE_RESTIC, FakeState } from "./helpers/fake.js";
 import { FakePg } from "./helpers/fake-pg.js";
 
 const pg = (extra: Partial<PostgresSource> = {}): PostgresSource => ({
@@ -172,4 +175,142 @@ describe("online check", () => {
     expect(r.unreachable).toEqual([]);
     expect(r.warnings).toEqual([expect.stringMatching(/^source "all": "app" is not a superuser/)]);
   });
+});
+
+describe("backup", () => {
+  let fakePg: FakePg;
+  let restic: FakeState;
+  let staging: string;
+  beforeEach(async () => {
+    fakePg = await FakePg.create();
+    restic = await FakeState.create();
+    restic.writeRepo("/r/a", "pw-a");
+    staging = path.join(restic.dir, "staging");
+  });
+  afterEach(async () => {
+    await fakePg.remove();
+    await restic.remove();
+  });
+
+  async function backup(source: PostgresSource, env: Record<string, string> = {}, extra: Partial<RunOptions> = {}) {
+    const config: Config = {
+      ...baseConfig({ c: { schedule: [], onBusy: "skip", steps: [{ type: "backup", source: "db", repo: "a", tags: ["nightly"] }] } }),
+    };
+    config.sources = { db: source };
+    const logs: string[] = [];
+    const result = await runCascade(config, "c", {
+      restic: FAKE_RESTIC,
+      env: { ...restic.env(), ...fakePg.env(env) },
+      killGraceMs: 500,
+      tools: { pgBinDir: fakePg.binDir, stagingDir: staging },
+      onEvent: (e) => e.kind === "log" && logs.push(`${e.stream}: ${e.line}`),
+      ...extra,
+    });
+    const snapshots = restic.readSnapshots("/r/a") as Array<{ id: string; paths: string[]; tags: string[] }>;
+    return { result, step: result.steps[0]!, logs, snapshots };
+  }
+
+  const backupCalls = () => restic.calls().filter((c) => c.cmd === "backup");
+  const dumpCalls = () => fakePg.calls().filter((c) => c.program !== "psql" && c.args[0] !== "--version");
+
+  it("streams the dump of one database into one snapshot, the password only in the environment", async () => {
+    const { result, step, logs, snapshots } = await backup(pg(), { FAKE_PG_PASSWORD: "s3cret" });
+    expect(result.status).toBe("success");
+    expect(step.summary).toMatchObject({ files_new: 2 });
+    expect(snapshots).toHaveLength(1);
+    expect(snapshots[0]).toMatchObject({ paths: ["/db/app.sql"], tags: ["source:db", "type:postgres", "nightly"] });
+    expect(restic.readContents("/r/a", snapshots[0]!.id)).toEqual({
+      "/db/app.sql": "-- dump of app at db.local\n-- --format=plain\n-- --clean\n-- --if-exists\nSELECT 1;\n",
+    });
+    expect(backupCalls()[0]!.args).toEqual([
+      "--json", "--stdin-from-command", "--stdin-filename", "db/app.sql",
+      "--tag", "source:db", "--tag", "type:postgres", "--tag", "nightly",
+      "--", path.join(fakePg.binDir, "pg_dump"), "--format=plain", "--clean", "--if-exists",
+      "--host=db.local", "--port=5432", "--username=app", "--no-password", "--dbname=app",
+    ]);
+    expect(JSON.stringify(restic.calls().map((c) => c.args))).not.toContain("s3cret");
+    expect(dumpCalls()).toMatchObject([{ program: "pg_dump", password: "s3cret" }]);
+    expect(logs).toContain("info: db.local:5432: PostgreSQL 18.1 (fake), pg_dump 19");
+    expect(logs).toContain('info: pg_dump of database "app" into /db/app.sql');
+  });
+
+  it("dumps the whole cluster with pg_dumpall into all.sql", async () => {
+    const { result, snapshots } = await backup(pg({ databases: "all", user: "postgres" }));
+    expect(result.status).toBe("success");
+    expect(snapshots[0]).toMatchObject({ paths: ["/db/all.sql"] });
+    expect(restic.readContents("/r/a", snapshots[0]!.id)?.["/db/all.sql"]).toMatch(/^-- dump of the cluster at db\.local\n-- --clean\n-- --if-exists\n/);
+    expect(dumpCalls().map((c) => c.program)).toEqual(["pg_dumpall"]);
+    expect(backupCalls()[0]!.args).toContain(path.join(fakePg.binDir, "pg_dumpall"));
+  });
+
+  it("dumps several databases into the staging directory and backs them up as one snapshot", async () => {
+    const source = pg({ databases: ["app", "wiki"] });
+    const env = { FAKE_PG_DATABASES: "postgres,app,wiki" };
+    const first = await backup(source, env);
+    expect(first.result.status).toBe("success");
+    const [snap] = first.snapshots;
+    expect(snap).toMatchObject({ paths: [path.join(staging, "a", "db")], tags: ["source:db", "type:postgres", "nightly"] });
+    expect(restic.readNodes("/r/a", snap!.id).map((n) => n.path)).toEqual(["/db", "/db/app.sql", "/db/wiki.sql"]);
+    expect(Object.keys(restic.readContents("/r/a", snap!.id)!)).toEqual(["/db/app.sql", "/db/wiki.sql"]);
+    expect(backupCalls()[0]!.args).toEqual(["--json", "--tag", "source:db", "--tag", "type:postgres", "--tag", "nightly", "--", "db"]);
+    expect(dumpCalls().map((c) => [c.program, c.args.find((a) => a.startsWith("--file="))])).toEqual([
+      ["pg_dump", `--file=${path.join(staging, "a", "db", "app.sql")}`],
+      ["pg_dump", `--file=${path.join(staging, "a", "db", "wiki.sql")}`],
+    ]);
+    // the dumps are gone, the path in the snapshot is the same next time (restic finds the parent by it)
+    expect(existsSync(path.join(staging, "a", "db"))).toBe(false);
+    const second = await backup(source, env);
+    expect(second.snapshots.map((s) => s.paths)).toEqual([snap!.paths, snap!.paths]);
+  });
+
+  it("fails without a snapshot when pg_dump fails, with pg_dump's error as the reason", async () => {
+    const { result, step, logs, snapshots } = await backup(pg(), { FAKE_PG_DUMP_FAIL: "app" });
+    expect(result.status).toBe("failed");
+    expect(step).toMatchObject({
+      status: "failed",
+      exitCode: 1,
+      reason: "pg_dump failed (exit code 1): query failed: ERROR:  permission denied for table secret",
+    });
+    expect(snapshots).toEqual([]);
+    expect(logs).toContain(`stderr: subprocess ${path.join(fakePg.binDir, "pg_dump")}: pg_dump: error: query failed: ERROR:  permission denied for table secret`);
+  });
+
+  it("fails without a snapshot when one of several dumps fails, and cleans up", async () => {
+    const { step, snapshots } = await backup(pg({ databases: ["app", "wiki"] }), { FAKE_PG_DATABASES: "postgres,app,wiki", FAKE_PG_DUMP_FAIL: "wiki" });
+    expect(step).toMatchObject({
+      status: "failed",
+      exitCode: 1,
+      reason: 'pg_dump of database "wiki" failed (exit code 1): query failed: ERROR:  permission denied for table secret',
+    });
+    expect(snapshots).toEqual([]);
+    expect(backupCalls()).toEqual([]);
+    expect(existsSync(path.join(staging, "a", "db"))).toBe(false);
+  });
+
+  it("does not dump a server newer than pg_dump", async () => {
+    const { step } = await backup(pg(), { FAKE_PG_SERVER_VERSION_NUM: "200001" });
+    expect(step).toMatchObject({ status: "failed", reason: expect.stringMatching(/^server 20, bundled pg_dump 19; /) });
+    expect(backupCalls()).toEqual([]);
+  });
+
+  it("needs a staging directory for several databases", async () => {
+    const { step } = await backup(pg({ databases: ["app", "wiki"] }), { FAKE_PG_DATABASES: "postgres,app,wiki" }, { tools: { pgBinDir: fakePg.binDir } });
+    expect(step).toMatchObject({ status: "failed", reason: expect.stringMatching(/need a staging directory/) });
+  });
+
+  for (const databases of [["app"], ["app", "wiki"]]) {
+    it(`stops pg_dump and restic when cancelled mid-dump (${databases.length} database${databases.length === 1 ? "" : "s"})`, async () => {
+      const ac = new AbortController();
+      const dumping = (async () => {
+        while (!dumpCalls().length) await new Promise((r) => setTimeout(r, 20));
+        ac.abort();
+      })();
+      const { result, snapshots } = await backup(pg({ databases }), { FAKE_PG_DATABASES: "postgres,app,wiki", FAKE_PG_HANG: "pg_dump" }, { signal: ac.signal });
+      await dumping;
+      expect(result.status).toBe("cancelled");
+      expect(fakePg.sigterm()).toBe(true);
+      expect(snapshots).toEqual([]);
+      expect(existsSync(path.join(staging, "a", "db"))).toBe(false);
+    });
+  }
 });

@@ -1,14 +1,14 @@
 import type { FilesSource } from "../config/types.js";
-import { backupArgs, execRestic, EXIT } from "../restic/restic.js";
+import { backupArgs, execRestic, EXIT, snapshotTags } from "../restic/restic.js";
 import { backupSummary, fromProcess, jsonOutput, readableJsonLine } from "../run/output.js";
 import type { SourceType } from "./types.js";
 
 /** Files and directories on disk: one `restic backup` of the include paths. */
 export const filesSource: SourceType<FilesSource> = {
   type: "files",
-  async backup({ source, step, restic, log }) {
+  async backup({ name, source, step, restic, log }) {
     const output = jsonOutput(log, backupSummary);
-    const r = await execRestic(restic, step.repo, backupArgs(source, step), { onLine: output.onLine });
+    const r = await execRestic(restic, step.repo, backupArgs(source, snapshotTags(name, source, step)), { onLine: output.onLine });
     const summary = output.summary();
     if (r.code === EXIT.partial && !r.cancelled) {
       return {

@@ -1,4 +1,5 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Writable } from "node:stream";
 import { pino } from "pino";
@@ -162,6 +163,24 @@ describe("startup", () => {
       expect(pg.calls().find((c) => c.program === "psql")?.password).toBe("pw");
     });
 
+    it("backs a source up through a run, its dumps put together in a clean staging directory", async () => {
+      const leftover = path.join(fake.dir, "data", "staging", "a", "db", "stale.sql");
+      await mkdir(path.dirname(leftover), { recursive: true });
+      await writeFile(leftover, "from a killed daemon");
+      // extra text goes right after the cascades: the indented lines are one more cascade
+      const yaml = configYaml(
+        "  dumps:\n    steps:\n      - backup: { source: db, repo: a }\n" +
+          "sources:\n  db: { type: postgres, host: db.local, user: app, password: pw, databases: [app, wiki] }\n",
+      );
+      await start(yaml, { FAKE_PG_STATE: pg.dir, FAKE_PG_DATABASES: "postgres,app,wiki" }, { pgBinDir: pg.binDir });
+      expect(existsSync(leftover)).toBe(false);
+      expect((await stat(path.join(fake.dir, "data", "staging"))).mode & 0o777).toBe(0o700);
+      const { body } = await api("POST", "/api/cascades/dumps/run");
+      const done = await until(() => api("GET", `/api/runs/${body.id}`), finished, "the run");
+      expect(done.body).toMatchObject({ status: "success" });
+      expect(fake.readSnapshots("/r/a")).toMatchObject([{ paths: [path.join(fake.dir, "data", "staging", "a", "db")], tags: ["source:db", "type:postgres"] }]);
+    });
+
     it("refuses to start when a source answers but cannot be backed up", async () => {
       await expect(start(withDb("[app, wiki]"), { FAKE_PG_STATE: pg.dir }, { pgBinDir: pg.binDir })).rejects.toThrow(
         "some sources cannot be backed up",
@@ -279,7 +298,7 @@ describe("runs over the API", () => {
     const run = await until(() => api("GET", `/api/runs/${started.body.id}`), finished, "the run to finish");
     expect(run.body).toMatchObject({ status: "success", steps: [{ label: "retain a", status: "success" }] });
     const log = await api("GET", `/api/runs/${started.body.id}/log?step=0`);
-    expect(log.body.map((l: { line: string }) => l.line)).toContain("Applying Policy: keep 7 daily snapshots");
+    expect(log.body.map((l: { line: string }) => l.line)).toContain("no snapshots to forget");
     const all = (await api("GET", `/api/runs/${started.body.id}/log`)).body as Array<{ id: number }>;
     const rest = await api("GET", `/api/runs/${started.body.id}/log?after=${all[0]!.id}`);
     expect(rest.body).toEqual(all.slice(1));

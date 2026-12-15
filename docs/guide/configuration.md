@@ -100,7 +100,11 @@ sources:
 
 `include` are the paths, `exclude` the patterns of `restic backup --exclude`, `tags` the tags of the snapshots;
 `one-file-system` and `exclude-caches` are restic's flags of the same names. One source can be backed up into
-several repos. `type` is the kind of source; `files` is the only one so far and the default, so it can be left out.
+several repos. `type` is the kind of source: `files` (the default, so it can be left out) or `postgres`, a
+PostgreSQL server dumped over the network (see [PostgreSQL databases](./postgres)).
+
+Every snapshot gets two tags from rescade: `source:<name>` and `type:<type>`. `retain` groups snapshots by the first
+one, and restore reads both. Your own `tags` must not start with `source:` or `type:`.
 
 ## Cascades
 
@@ -141,11 +145,18 @@ Each step has exactly one action and an optional `name`, shown in runs and logs.
 | Step | restic command | Repos it holds |
 | --- | --- | --- |
 | `backup: { source, repo, tags? }` | `restic backup` of the source into the repo; `tags` are added to the source's own | `repo` |
-| `retain: { repo }` | `restic forget` by the repo's `retention`, without `--prune` | `repo` |
+| `retain: { repo }` | `restic forget` by the repo's `retention`, without `--prune`, for each source on its own (see below) | `repo` |
 | `prune: { repo, max-unused? }` | `restic prune` | `repo` |
 | `check: { repo, read-data-subset? }` | `restic check`, optionally reading part of the data (`5%`, `1/10`) | `repo` |
 | `copy: { from, to }` | `restic copy` of all snapshots of `from` into `to` | both |
 | `run: { command, ... }` | any program | the repos in `lock` |
+
+`retain` applies the policy to each source on its own: `restic forget --tag source:<name> --group-by host`, once
+for every source that has snapshots in the repo, including sources no longer in the config. A source keeps one
+history when its paths or other tags change (a database added to a postgres source, an extra tag on a step).
+Snapshots without a `source:` tag (made before rescade tagged them, or by hand) are kept as before, grouped by host
+and paths: rescade asks `restic forget --dry-run` what the policy removes and forgets only the untagged snapshots of
+that. Old untagged snapshots with the same paths as new tagged ones of a `files` source expire as the new ones come.
 
 `prune` takes an exclusive lock on the repo, and on a large repo it takes long. Putting it into a cascade of its own
 with `on-busy: wait` keeps it from blocking the frequent backups:

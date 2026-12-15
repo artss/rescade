@@ -8,6 +8,7 @@ chmodSync(FAKE_PG, 0o755);
 
 export interface PgCall {
   program: string;
+  pid: number;
   args: string[];
   password: string | null;
   sslmode: string | null;
@@ -42,6 +43,16 @@ export class FakePg {
       .split("\n")
       .filter(Boolean)
       .map((l) => JSON.parse(l) as PgCall);
+  }
+
+  /** Whether a process of the fake still runs (restic may SIGKILL its dump command before SIGTERM is handled). */
+  static alive(pid: number): boolean {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   sigterm(): boolean {

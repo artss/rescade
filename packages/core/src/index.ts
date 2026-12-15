@@ -54,7 +54,7 @@ export { BROWSE_RETRY_LOCK, listDir, listSnapshots, MAX_DIR_ENTRIES, SNAPSHOT_ID
 export type { BrowseProblem, BrowseResult, Snapshot, SnapshotDir, SnapshotEntry } from "./restic/snapshots.js";
 export { DEFAULT_REPO_CHECK_TIMEOUT_MS, EXIT, literalPattern, resticCommand } from "./restic/restic.js";
 export type { ResticContext } from "./restic/restic.js";
-export { checkResticVersion, MIN_RESTIC_VERSION, parseResticVersion } from "./restic/version.js";
+export { checkResticVersion, dumpVersionWarning, MIN_RESTIC_VERSION, MIN_RESTIC_VERSION_FOR_DUMPS, parseResticVersion } from "./restic/version.js";
 export type { ResticVersion } from "./restic/version.js";
 export { runProcess, DEFAULT_KILL_GRACE_MS } from "./restic/process.js";
 export type { ProcessOptions, ProcessResult } from "./restic/process.js";

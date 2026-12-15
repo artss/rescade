@@ -348,15 +348,33 @@ Fastify (+ `@fastify/swagger`: OpenAPI по схемам маршрутов, `@f
   `error`, остальное (отказ, нет хоста, таймаут, сервер стартует) = `unreachable`, как у репо. При старте демона после
   прогрева репо: `error` останавливает сервис, `unreachable` = предупреждение. `rescade validate` в сеть не ходит,
   проверка по `--online` (несовместим с `--allow-missing-env`), проблемы с позицией источника в конфиге.
-- Дальше (план, ещё не сделано): backup — одна база стримом `restic backup --stdin-from-command
-  --stdin-filename <source>/<db>.sql -- pg_dump …` (путь в имени требует restic 0.19), `all` через
-  `pg_dumpall --clean --if-exists` в `<source>/all.sql`, несколько баз дампами в `<dataDir>/staging/<source>/` и одним
-  `restic backup` относительного пути из `staging`; plain SQL без сжатия, `--clean --if-exists`. Теги `source:<name>`,
-  `type:<type>` у всех типов. Провал pg_dump = `failed` (restic при этом выходит с 130). `retain`: по каждому тегу
-  `source:X` `forget --tag source:X --group-by host`, снапшоты без тега — как раньше (`host,paths`), через `--dry-run
-  --json` и удаление только нетегированных. Restore: `rescade restore <repo> <id|latest> [path...] [--source]
-  [--to-source <name> --yes [--allow-non-empty]]` через демон; без `--to-source` в каталог восстановления; `--to-source` только с флагом демона
-  `--restore-to-source` / `RESCADE_RESTORE_TO_SOURCE=1` (иначе 409); снапшот без тега `type:` считается `files`.
+- Теги `source:<name>`, `type:<type>` ставятся на каждый снапшот, у всех типов (у `files` тоже); родителя restic ищет
+  по host и paths, так что новые теги полного перечитывания не вызывают.
+- Backup (один запуск = один снапшот, plain SQL без сжатия ради дедупликации, `--clean --if-exists`, чтобы restore мог
+  накатить поверх): одна база — стрим `restic backup --stdin-from-command --stdin-filename <source>/<db>.sql --
+  pg_dump …` без файлов на диске (путь в имени требует restic 0.19: `rescaded` и `run --local` предупреждают, если
+  restic старше и есть такие источники); `all` — так же `pg_dumpall`, файл `<source>/all.sql`, поэтому база с именем
+  `all` в списке запрещена (и `/` в имени); несколько баз — по очереди `pg_dump --file` в
+  `<dataDir>/staging/<repo>/<source>/<db>.sql`, потом `restic backup <source>` с `cwd` = `staging/<repo>`: в снапшоте
+  `/<source>/<db>.sql`, в `paths` постоянный абсолютный путь (родитель находится; файлы при этом «changed», не
+  «unmodified»). Каталог по репо, а не общий: двух бэкапов источника в один репо одновременно не бывает (мьютекс репо),
+  отдельный лок не нужен (`run --local` рядом с демоном и так не поддерживается). Каталог чистится до и после (в
+  `finally`, то есть и при ошибке и отмене), демон при старте удаляет весь `staging`. Базы дампятся по очереди,
+  согласованности между ними нет.
+- Перед дампом та же онлайн-проверка (`psql`), её провал проваливает шаг.
+- Провал дампа в стриме: restic 0.19.1 снапшот не создаёт и выходит с 130 (`context canceled`), stderr команды
+  передаёт строками `subprocess <путь к программе>: …`, причина — `command failed: exit status N`. Шаг `failed`
+  (не `cancelled`: отменённым шаг считается только по нашей отмене), причина «pg_dump failed (exit code N): <ошибка
+  pg_dump>», `exitCode` — код pg_dump. При отмене restic сам убивает команду (SIGKILL, она в той же группе).
+- `retain`: `restic snapshots --json`, затем для каждого тега `source:X` из репо (и удалённых из конфига источников)
+  `forget --tag source:X --group-by host <keep>`: группа = источник, независимо от путей и прочих тегов. Снапшоты без
+  `source:` — как раньше: `forget --dry-run --json <keep>` (по умолчанию `host,paths`) и `forget <id…>` только для
+  нетегированных из списка `remove`. Старые снапшоты `files` с теми же путями, что у новых тегированных, уходят по
+  политике естественно. `--group-by host,tags` без фильтра не берём: старые снапшоты разных сетов с одинаковыми
+  тегами попали бы в одну группу.
+- Дальше (этап 5, не сделано): restore `rescade restore <repo> <id|latest> [path...] [--source] [--to-source <name>
+  --yes [--allow-non-empty]]` через демон; без `--to-source` в каталог восстановления; `--to-source` только с флагом
+  демона `--restore-to-source` / `RESCADE_RESTORE_TO_SOURCE=1` (иначе 409); снапшот без тега `type:` считается `files`.
 
 ## Документация
 

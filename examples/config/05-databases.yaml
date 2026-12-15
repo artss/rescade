@@ -1,0 +1,35 @@
+# PostgreSQL over the network: one database streamed into restic, the whole cluster with pg_dumpall.
+# Each run of a backup step is one snapshot tagged source:<name> and type:postgres.
+repos:
+  databases-local:
+    group: databases
+    path: /mnt/backups/databases
+    password: ${DATABASES_LOCAL_PASSWORD}
+    retention: { daily: 14, weekly: 8, monthly: 12 }
+
+sources:
+  firefly-db:
+    type: postgres
+    host: firefly-db
+    user: firefly
+    password: ${FIREFLY_DB_PASSWORD}
+    databases: [firefly]
+
+  main-cluster:
+    type: postgres
+    host: db.lan
+    port: 5433
+    user: postgres
+    password: ${MAIN_CLUSTER_PASSWORD}
+    databases: all
+    sslmode: require
+
+cascades:
+  databases:
+    group: backups
+    description: Database dumps
+    schedule: "30 2 * * *"
+    steps:
+      - backup: { source: firefly-db, repo: databases-local }
+      - backup: { source: main-cluster, repo: databases-local }
+      - retain: { repo: databases-local }

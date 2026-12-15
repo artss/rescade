@@ -2,7 +2,8 @@ import path from "node:path";
 import type { Config, RunStep, Step } from "../config/types.js";
 import { ensureRepo, type EnsureMemo } from "../restic/ensure.js";
 import { runProcess } from "../restic/process.js";
-import { checkArgs, copyArgs, execRestic, forgetArgs, pruneArgs, restoreArgs, type ResticContext } from "../restic/restic.js";
+import { checkArgs, copyArgs, execRestic, pruneArgs, restoreArgs, type ResticContext } from "../restic/restic.js";
+import { retain } from "./retain.js";
 import { sourceType, type SourceTools } from "../sources/index.js";
 import {
   fromProcess,
@@ -305,7 +306,7 @@ async function runStep(
       if (!retention) return { status: "failed", reason: `repo "${step.repo}" has no retention policy` };
       const ready = await ensure(step.repo);
       if (!ready.ok) return notReady(ready);
-      return fromProcess(await execRestic(ctx, step.repo, forgetArgs(retention), passLines), "restic forget");
+      return retain(ctx, step.repo, retention, log);
     }
     case "prune": {
       const ready = await ensure(step.repo);

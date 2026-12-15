@@ -1,19 +1,32 @@
+import { mkdir, rm } from "node:fs/promises";
+import path from "node:path";
 import type { PostgresSource } from "../config/types.js";
-import { runProcess } from "../restic/process.js";
-import { DEFAULT_REPO_CHECK_TIMEOUT_MS } from "../restic/restic.js";
+import { describeExit } from "../restic/ensure.js";
+import { runProcess, type ProcessResult } from "../restic/process.js";
+import {
+  DEFAULT_REPO_CHECK_TIMEOUT_MS,
+  execRestic,
+  relativeBackupArgs,
+  snapshotTags,
+  stdinBackupArgs,
+} from "../restic/restic.js";
+import { backupSummary, fromProcess, jsonOutput, readableJsonLine, type Outcome } from "../run/output.js";
 import { formatDuration } from "../config/schema.js";
 import {
+  dumpPath,
   isFatalConnectionError,
   parseCheckOutput,
   parseClientMajor,
   pgEnv,
   pgFailure,
+  pgDumpallArgs,
+  pgDumpArgs,
   pgProgram,
   psqlCheckArgs,
   serverMajor,
   type PgProgram,
 } from "./pg.js";
-import type { SourceCheck, SourceCheckContext, SourceType } from "./types.js";
+import type { SourceBackupContext, SourceCheck, SourceCheckContext, SourceType } from "./types.js";
 
 /** The program that dumps the source: pg_dumpall for the whole cluster, pg_dump otherwise. */
 export const dumpProgram = (source: PostgresSource): PgProgram => (source.databases === "all" ? "pg_dumpall" : "pg_dump");
@@ -105,10 +118,118 @@ export async function checkPostgres(ctx: SourceCheckContext<PostgresSource>): Pr
   return { ok: true, info: `PostgreSQL ${facts.version}, ${program} ${client.major}`, warnings };
 }
 
+const CANCELLED: Outcome = { status: "cancelled", reason: "cancelled" };
+
+/**
+ * restic runs the dump itself (`--stdin-from-command`) and passes its stderr on as "subprocess <program path>: ...".
+ * When the dump fails, restic saves no snapshot and exits with 130 ("context canceled"); the reason is the dump's.
+ */
+const SUBPROCESS = /^subprocess \S+: (.*)$/;
+const COMMAND_FAILED = /command failed: (.+)$/;
+
+function streamFailure(r: ProcessResult, program: string): Outcome | undefined {
+  const readable = r.stderrTail.map((l) => readableJsonLine(l));
+  const failed = readable.map((l) => COMMAND_FAILED.exec(l)?.[1]).find((m) => m !== undefined);
+  if (failed === undefined) return undefined;
+  const own = readable.flatMap((l) => {
+    const m = SUBPROCESS.exec(l);
+    return m ? [m[1]!] : [];
+  });
+  const code = /^exit status (\d+)$/.exec(failed)?.[1];
+  const why = pgFailure(own);
+  return {
+    status: "failed",
+    ...(code === undefined ? {} : { exitCode: Number(code) }),
+    reason: `${program} failed (${code === undefined ? failed : `exit code ${code}`})${why === undefined ? "" : `: ${why}`}`,
+    stderrTail: readable,
+  };
+}
+
+/** A dump that rescade runs itself, into the staging directory. */
+function dumpFailure(r: ProcessResult, what: string): Outcome | undefined {
+  if (r.cancelled) return CANCELLED;
+  if (r.spawnError !== undefined) return { status: "failed", reason: `${what} could not be started: ${r.spawnError}` };
+  if (r.code === 0) return undefined;
+  const why = pgFailure(r.stderrTail);
+  return {
+    status: "failed",
+    ...(r.code === null ? {} : { exitCode: r.code }),
+    reason: `${what} failed (${describeExit(r)})${why === undefined ? "" : `: ${why}`}`,
+    stderrTail: r.stderrTail,
+  };
+}
+
+/**
+ * One run = one snapshot. One database or the whole cluster: restic reads the dump from the dump program's stdout,
+ * nothing touches the disk. Several databases: each is dumped into `<staging>/<repo>/<source>/<db>.sql`, then one
+ * restic backup of `<source>` from `<staging>/<repo>`, so the snapshot holds `/<source>/<db>.sql` and its path
+ * stays the same from run to run (restic finds the parent snapshot by it). The directory is per repo because the
+ * repo's mutex is what keeps two backups of the source from sharing it.
+ */
+async function backupPostgres(ctx: SourceBackupContext<PostgresSource>): Promise<Outcome> {
+  const { name, source, step, restic, tools, log } = ctx;
+  const info = (line: string) => log("info", line);
+  const check = await checkPostgres({
+    name,
+    source,
+    tools,
+    env: restic.env,
+    ...(restic.signal === undefined ? {} : { signal: restic.signal }),
+    ...(restic.killGraceMs === undefined ? {} : { killGraceMs: restic.killGraceMs }),
+    ...(restic.repoCheckTimeoutMs === undefined ? {} : { timeoutMs: restic.repoCheckTimeoutMs }),
+  });
+  if (!check.ok) return check.problem === "cancelled" ? CANCELLED : { status: "failed", reason: check.reason };
+  if (check.info !== undefined) info(`${source.host}:${source.port}: ${check.info}`);
+  for (const w of check.warnings) info(`warning: ${w}`);
+
+  const tags = snapshotTags(name, source, step);
+  const env = pgEnv(restic.env, source);
+  const output = jsonOutput(log, backupSummary);
+  const finish = (r: ProcessResult): Outcome => ({
+    ...fromProcess({ ...r, stderrTail: r.stderrTail.map((l) => readableJsonLine(l)) }, "restic backup"),
+    ...(output.summary() === undefined ? {} : { summary: output.summary() }),
+  });
+
+  if (source.databases === "all" || source.databases.length === 1) {
+    const db = source.databases === "all" ? "all" : source.databases[0]!;
+    const program = dumpProgram(source);
+    const command = [pgProgram(tools, program), ...(db === "all" ? pgDumpallArgs(source) : pgDumpArgs(source, db))];
+    info(`${program} of ${db === "all" ? "the whole cluster" : `database "${db}"`} into /${dumpPath(name, db)}`);
+    const r = await execRestic(restic, step.repo, stdinBackupArgs(dumpPath(name, db), tags, command), { onLine: output.onLine, env });
+    if (r.cancelled) return CANCELLED;
+    return (r.code === 0 ? undefined : streamFailure(r, program)) ?? finish(r);
+  }
+
+  if (tools.stagingDir === undefined) {
+    return { status: "failed", reason: "dumps of several databases need a staging directory (the daemon's is <data dir>/staging)" };
+  }
+  const base = path.join(tools.stagingDir, step.repo);
+  const dir = path.join(base, name);
+  await rm(dir, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  try {
+    for (const db of source.databases) {
+      info(`pg_dump of database "${db}" into /${dumpPath(name, db)}`);
+      const r = await runProcess({
+        command: pgProgram(tools, "pg_dump"),
+        args: pgDumpArgs(source, db, path.join(dir, `${db}.sql`)),
+        env,
+        ...(restic.signal === undefined ? {} : { signal: restic.signal }),
+        ...(restic.killGraceMs === undefined ? {} : { killGraceMs: restic.killGraceMs }),
+        onLine: log,
+      });
+      const failed = dumpFailure(r, `pg_dump of database "${db}"`);
+      if (failed) return failed;
+    }
+    const r = await execRestic(restic, step.repo, relativeBackupArgs([name], tags), { onLine: output.onLine, cwd: base });
+    return finish(r);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 export const postgresSource: SourceType<PostgresSource> = {
   type: "postgres",
   check: checkPostgres,
-  async backup() {
-    return { status: "failed", reason: "backups of postgres sources are not implemented yet" };
-  },
+  backup: backupPostgres,
 };

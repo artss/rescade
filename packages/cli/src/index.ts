@@ -1,8 +1,10 @@
 #!/usr/bin/env node
+import path from "node:path";
 import { parseArgs } from "node:util";
 import {
   checkResticVersion,
   checkSources,
+  dumpVersionWarning,
   formatDiagnostic,
   formatDuration,
   loadConfig,
@@ -74,6 +76,8 @@ Options:
   -V, --version         show the version of rescade
 
 Environment:
+  RESCADE_DATA_DIR             run --local: dumps of several databases are put together in its staging
+                               directory, as the daemon does (default: /var/lib/rescade)
   RESCADE_REPO_CHECK_TIMEOUT   run --local, validate --online: how long to wait for a repo or a source to answer,
                                e.g. "30s" or "5m" (default: 2m)
 
@@ -109,6 +113,9 @@ function pgTools(flag: string | undefined): SourceTools {
   const dir = flag ?? process.env.RESCADE_PG_BIN_DIR;
   return dir === undefined || dir === "" ? {} : { pgBinDir: dir };
 }
+
+/** run --local: the daemon's staging directory (dumps of several databases), under RESCADE_DATA_DIR. */
+const localStagingDir = (): string => path.join(process.env.RESCADE_DATA_DIR || "/var/lib/rescade", "staging");
 
 async function validate(argv: string[]): Promise<number> {
   let parsed;
@@ -246,6 +253,8 @@ async function run(argv: string[]): Promise<number> {
   const restic = values.restic ?? process.env.RESCADE_RESTIC ?? "restic";
   const version = await checkResticVersion(restic, process.env);
   if (version.warning !== undefined) console.error(`rescade: warning: ${version.warning}`);
+  const dumps = dumpVersionWarning(version, loaded.config);
+  if (dumps !== undefined) console.error(`rescade: warning: ${dumps}`);
 
   // first Ctrl+C: SIGTERM to the running step and wait; second: leave at once
   const ac = new AbortController();
@@ -278,7 +287,7 @@ async function run(argv: string[]): Promise<number> {
     env: process.env,
     signal: ac.signal,
     repoCheckTimeoutMs,
-    tools: pgTools(values["pg-bin-dir"]),
+    tools: { ...pgTools(values["pg-bin-dir"]), stagingDir: localStagingDir() },
     onEvent,
   });
   console.log(`cascade "${cascadeName}": ${result.status} in ${formatDuration(result.finishedAt - result.startedAt)}`);
