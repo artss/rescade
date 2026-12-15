@@ -14,7 +14,7 @@ afterEach(async () => {
 });
 
 const cascade = (...steps: Step[]): Cascade => ({ schedule: [], onBusy: "skip", steps });
-const backup: Step = { type: "backup", set: "s", repo: "a", tags: [] };
+const backup: Step = { type: "backup", source: "s", repo: "a", tags: [] };
 const retainA: Step = { type: "retain", repo: "a" };
 const checkA: Step = { type: "check", repo: "a" };
 const copyAB: Step = { type: "copy", from: "a", to: "b" };
@@ -60,7 +60,7 @@ describe("running a cascade", () => {
     expect(JSON.stringify(calls.map((c) => [c.args, c.options]))).not.toMatch(/pw-/);
   });
 
-  it("passes the set and retention policy to restic and reports the backup summary", async () => {
+  it("passes the source and retention policy to restic and reports the backup summary", async () => {
     fake.writeRepo("/r/a", "pw-a");
     const { result, logs } = await run([backup, { type: "retain", repo: "b" }]);
     const calls = fake.calls();

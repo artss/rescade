@@ -12,7 +12,7 @@ function isAction(key: string): key is Action {
 
 const stringList = z.array(z.string().min(1));
 
-export const BackupBody = z.strictObject({ set: ref, repo: ref, tags: stringList.optional() });
+export const BackupBody = z.strictObject({ source: ref, repo: ref, tags: stringList.optional() });
 export const RetainBody = z.strictObject({ repo: ref });
 export const PruneBody = z.strictObject({ repo: ref, "max-unused": z.string().min(1).optional() });
 export const CheckBody = z.strictObject({ repo: ref, "read-data-subset": z.string().min(1).optional() });
@@ -72,7 +72,7 @@ export function validateStep(raw: unknown, base: Path): StepResult {
       issues: [
         {
           path: base,
-          message: 'a step must be a mapping with one action, e.g. "- backup: { set: home, repo: home-local }"',
+          message: 'a step must be a mapping with one action, e.g. "- backup: { source: home, repo: home-local }"',
         },
       ],
     };
@@ -115,10 +115,13 @@ export function validateStep(raw: unknown, base: Path): StepResult {
 
   switch (action) {
     case "backup": {
+      if (isPlainObject(body) && "set" in body) {
+        return { issues: [{ path: [...bodyPath, "set"], message: '"set" is now called "source"', at: "key" }] };
+      }
       const r = BackupBody.safeParse(body);
       if (!r.success) return { issues: fromZod(r.error, bodyPath, body) };
       return {
-        step: { type: "backup", name, set: r.data.set, repo: r.data.repo, tags: r.data.tags ?? [] },
+        step: { type: "backup", name, source: r.data.source, repo: r.data.repo, tags: r.data.tags ?? [] },
         issues: [],
       };
     }

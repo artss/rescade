@@ -50,7 +50,7 @@ function config(steps: Step[], overrides: Partial<Config["repos"]> = {}): Config
       c: repo(path.join(dir, "c")),
       ...overrides,
     } as Config["repos"],
-    sets: { s: { include: [src], exclude: ["*.bak"], tags: ["it"], oneFileSystem: false, excludeCaches: true } },
+    sources: { s: { type: "files", include: [src], exclude: ["*.bak"], tags: ["it"], oneFileSystem: false, excludeCaches: true } },
     cascades: { c: cascade },
     notifications: {},
   };
@@ -84,7 +84,7 @@ function polynomial(name: "a" | "b" | "c"): string {
 
 describe("with real restic", () => {
   it("initializes repos, backs up, forgets, checks, copies and prunes", async () => {
-    const backup: Step = { type: "backup", set: "s", repo: "a", tags: ["manual"] };
+    const backup: Step = { type: "backup", source: "s", repo: "a", tags: ["manual"] };
     const { result, logs } = await run([
       backup,
       backup,
@@ -115,7 +115,7 @@ describe("with real restic", () => {
   });
 
   it("lists snapshots and browses one a directory at a time", async () => {
-    const { result } = await run([{ type: "backup", set: "s", repo: "c", tags: [] }]);
+    const { result } = await run([{ type: "backup", source: "s", repo: "c", tags: [] }]);
     const id = result.steps[0]?.summary?.snapshot_id as string;
     const ctx = { binary: RESTIC, env, repos: config([]).repos };
 
@@ -144,8 +144,8 @@ describe("with real restic", () => {
     for (const n of names) await writeFile(path.join(odd, n), n);
     await writeFile(path.join(odd, "d", "inner"), "inner");
     const cfg = config([]);
-    cfg.sets.odd = { include: [odd], exclude: [], tags: [], oneFileSystem: false, excludeCaches: false };
-    cfg.cascades.c = { schedule: [], onBusy: "skip", steps: [{ type: "backup", set: "odd", repo: "c", tags: [] }] };
+    cfg.sources.odd = { type: "files", include: [odd], exclude: [], tags: [], oneFileSystem: false, excludeCaches: false };
+    cfg.cascades.c = { schedule: [], onBusy: "skip", steps: [{ type: "backup", source: "odd", repo: "c", tags: [] }] };
     const backup = await runCascade(cfg, "c", { restic: RESTIC, env });
     const id = backup.steps[0]?.summary?.snapshot_id as string;
     const restoreDir = path.join(dir, "restore");
@@ -193,7 +193,7 @@ describe("with real restic", () => {
     await chmod(locked, 0o000);
     try {
       const { result, logs } = await run([
-        { type: "backup", set: "s", repo: "a", tags: [] },
+        { type: "backup", source: "s", repo: "a", tags: [] },
         { type: "check", repo: "a" },
       ]);
       expect(result.steps.map((s) => s.status)).toEqual(["warning", "success"]);
@@ -248,8 +248,8 @@ describe("with real restic", () => {
   });
 
   it("reports a failing backup with restic's own message, not JSON", async () => {
-    const cfg = config([{ type: "backup", set: "gone", repo: "a", tags: [] }]);
-    cfg.sets.gone = { include: [path.join(dir, "does-not-exist")], exclude: [], tags: [], oneFileSystem: false, excludeCaches: false };
+    const cfg = config([{ type: "backup", source: "gone", repo: "a", tags: [] }]);
+    cfg.sources.gone = { type: "files", include: [path.join(dir, "does-not-exist")], exclude: [], tags: [], oneFileSystem: false, excludeCaches: false };
     const result = await runCascade(cfg, "c", { restic: RESTIC, env });
     expect(result.steps[0]?.status).toBe("failed");
     expect(result.steps[0]?.reason).toMatch(/^restic backup failed \(exit code 1\): Fatal: /);

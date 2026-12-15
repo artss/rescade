@@ -84,7 +84,7 @@ mounted read-only, history and restic's cache in a volume.
   Do not use `RESTIC_HOST` for this: restic also takes it as the default `--host` filter of `forget`, `copy` and `check`.
 - Mount the backup sources read-only at paths that do not collide with the image's own (`/etc`, `/usr`,
   `/var/lib/rescade`, ...) and do not change later. A `/host` prefix is a safe choice (`/home:/host/home:ro`, then
-  `/host/home` in `sets`). `rescade restore` keeps the prefix: files land in
+  `/host/home` in `sources`). `rescade restore` keeps the prefix: files land in
   `<restore dir>/<short id>/host/home/...`; to put them back in place, `restic restore <id>:/host/home --target /home`.
 - For `rescade restore`, mount a writable directory and point `RESCADE_RESTORE_DIR` at it.
 - To edit the config from the web UI, mount it writable (without `:ro`) and set `RESCADE_CONFIG_EDIT: "1"`.
@@ -126,7 +126,7 @@ Exit codes:
 ## Config
 
 A directory of `*.yaml` / `*.yml` files (or a single file), set with `--config-dir` or
-`RESCADE_CONFIG_DIR`. Each file is parsed on its own and the entries of `repos`, `sets`, `cascades` and
+`RESCADE_CONFIG_DIR`. Each file is parsed on its own and the entries of `repos`, `sources`, `cascades` and
 `notifications` are merged by name. The same name in two files is an error, and so is an unknown key.
 
 - `${VAR}` and `${VAR:-default}` are expanded in values (not keys); `$$` is a literal `$`.

@@ -1,4 +1,4 @@
-import type { BackupSet, BackupStep, CheckStep, PruneStep, Repo, Retention } from "../config/types.js";
+import type { BackupSource, BackupStep, CheckStep, PruneStep, Repo, Retention } from "../config/types.js";
 import type { EnsureResult } from "./ensure.js";
 import { runProcess, type ProcessResult, type Stream } from "./process.js";
 
@@ -121,14 +121,14 @@ export const catLockArgs = (id: string): string[] => ["cat", "lock", "--no-lock"
 /** With `fromRepo`, the source comes from RESTIC_FROM_REPOSITORY. */
 export const initArgs = (fromRepo: boolean): string[] => (fromRepo ? ["init", "--copy-chunker-params"] : ["init"]);
 
-export function backupArgs(set: BackupSet, step: BackupStep): string[] {
+export function backupArgs(source: BackupSource, step: BackupStep): string[] {
   const args = ["backup", "--json"];
-  if (set.oneFileSystem) args.push("--one-file-system");
-  if (set.excludeCaches) args.push("--exclude-caches");
-  for (const pattern of set.exclude) args.push("--exclude", pattern);
-  for (const tag of new Set([...set.tags, ...step.tags])) args.push("--tag", tag);
+  if (source.oneFileSystem) args.push("--one-file-system");
+  if (source.excludeCaches) args.push("--exclude-caches");
+  for (const pattern of source.exclude) args.push("--exclude", pattern);
+  for (const tag of new Set([...source.tags, ...step.tags])) args.push("--tag", tag);
   // "--" so that a path starting with "-" is not read as a flag
-  args.push("--", ...set.include);
+  args.push("--", ...source.include);
   return args;
 }
 

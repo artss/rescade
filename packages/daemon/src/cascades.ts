@@ -4,11 +4,11 @@ import { describeStep, type Config, type Retention, type Step } from "@rescade/c
 export type StepView = { type: Step["type"]; label: string; name: string | null } & (
   | {
       type: "backup";
-      set: string;
+      source: string;
       repo: string;
       include: string[];
       exclude: string[];
-      /** The set's tags and the step's, as passed to restic. */
+      /** The source's tags and the step's, as passed to restic. */
       tags: string[];
       oneFileSystem: boolean;
       excludeCaches: boolean;
@@ -36,17 +36,17 @@ export function stepView(step: Step, config: Config): StepView {
   const base = { label: describeStep(step), name: step.name ?? null };
   switch (step.type) {
     case "backup": {
-      const set = config.sets[step.set];
+      const source = config.sources[step.source];
       return {
         type: "backup",
         ...base,
-        set: step.set,
+        source: step.source,
         repo: step.repo,
-        include: set?.include ?? [],
-        exclude: set?.exclude ?? [],
-        tags: [...new Set([...(set?.tags ?? []), ...step.tags])],
-        oneFileSystem: set?.oneFileSystem ?? false,
-        excludeCaches: set?.excludeCaches ?? false,
+        include: source?.include ?? [],
+        exclude: source?.exclude ?? [],
+        tags: [...new Set([...(source?.tags ?? []), ...step.tags])],
+        oneFileSystem: source?.oneFileSystem ?? false,
+        excludeCaches: source?.excludeCaches ?? false,
       };
     }
     case "retain":

@@ -350,7 +350,7 @@
               "null"
             ]
           },
-          "set": {
+          "source": {
             "type": "string",
             "description": "backup"
           },
@@ -363,21 +363,21 @@
             "items": {
               "type": "string"
             },
-            "description": "backup: paths of the set"
+            "description": "backup: paths of the source"
           },
           "exclude": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "backup: exclude patterns of the set"
+            "description": "backup: exclude patterns of the source"
           },
           "tags": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "backup: tags of the set and of the step"
+            "description": "backup: tags of the source and of the step"
           },
           "oneFileSystem": {
             "type": "boolean",

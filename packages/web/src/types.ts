@@ -9,7 +9,7 @@ export type RunWithSteps = RunRecord & { steps: StepRecord[] };
 export type CascadeStep = { label: string; name: string | null } & (
   | {
       type: "backup";
-      set: string;
+      source: string;
       repo: string;
       include: string[];
       exclude: string[];

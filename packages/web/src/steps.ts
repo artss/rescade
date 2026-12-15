@@ -25,7 +25,7 @@ export function stepDetails(s: CascadeStep): StepDetail[] {
   };
   switch (s.type) {
     case "backup": {
-      add("To", `${s.set} -> ${s.repo}`, named);
+      add("To", `${s.source} -> ${s.repo}`, named);
       add("Paths", s.include.join(", "));
       add("Exclude", s.exclude.join(", "));
       add("Tags", s.tags.join(", "));

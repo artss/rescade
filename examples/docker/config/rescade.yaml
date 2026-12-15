@@ -13,7 +13,7 @@ repos:
     from: home-local
     retention: { daily: 30, weekly: 12, monthly: 24 }
 
-sets:
+sources:
   home:
     include: [/host/home, /host/etc]
     exclude:
@@ -25,7 +25,7 @@ cascades:
     description: Home and /etc, copied off-site
     schedule: "0 */6 * * *"
     steps:
-      - backup: { set: home, repo: home-local }
+      - backup: { source: home, repo: home-local }
       - retain: { repo: home-local }
       - copy: { from: home-local, to: home-offsite }
       - retain: { repo: home-offsite }

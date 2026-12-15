@@ -26,8 +26,8 @@ afterEach(async () => {
   await fake.remove();
 });
 
-const backupA: Step = { type: "backup", set: "s", repo: "a", tags: [] };
-const backupC: Step = { type: "backup", set: "s", repo: "c", tags: [] };
+const backupA: Step = { type: "backup", source: "s", repo: "a", tags: [] };
+const backupC: Step = { type: "backup", source: "s", repo: "c", tags: [] };
 const retainA: Step = { type: "retain", repo: "a" };
 
 /** A run step that holds the given repos until `release` is called. */

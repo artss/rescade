@@ -121,7 +121,7 @@ export function describeStep(step: Step | RestoreStep): string {
   if (step.name !== undefined) return step.name;
   switch (step.type) {
     case "backup":
-      return `backup ${step.set} -> ${step.repo}`;
+      return `backup ${step.source} -> ${step.repo}`;
     case "retain":
     case "prune":
     case "check":
@@ -280,10 +280,10 @@ async function runStep(
     case "backup": {
       const ready = await ensure(step.repo);
       if (!ready.ok) return notReady(ready);
-      const set = config.sets[step.set];
-      if (!set) return { status: "failed", reason: `unknown set "${step.set}"` };
+      const source = config.sources[step.source];
+      if (!source) return { status: "failed", reason: `unknown source "${step.source}"` };
       const output = jsonOutput(log, backupSummary);
-      const r = await execRestic(ctx, step.repo, backupArgs(set, step), { onLine: output.onLine });
+      const r = await execRestic(ctx, step.repo, backupArgs(source, step), { onLine: output.onLine });
       const summary = output.summary();
       if (r.code === EXIT.partial && !r.cancelled) {
         return {

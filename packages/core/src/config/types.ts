@@ -23,13 +23,17 @@ export interface Repo {
   options: Record<string, string>;
 }
 
-export interface BackupSet {
+/** What a backup step reads: files and directories on disk. */
+export interface FilesSource {
+  type: "files";
   include: string[];
   exclude: string[];
   tags: string[];
   oneFileSystem: boolean;
   excludeCaches: boolean;
 }
+
+export type BackupSource = FilesSource;
 
 interface StepBase {
   /** Optional label shown in status and logs. */
@@ -38,7 +42,7 @@ interface StepBase {
 
 export interface BackupStep extends StepBase {
   type: "backup";
-  set: string;
+  source: string;
   repo: string;
   tags: string[];
 }
@@ -138,7 +142,7 @@ export interface Notification {
 
 export interface Config {
   repos: Record<string, Repo>;
-  sets: Record<string, BackupSet>;
+  sources: Record<string, BackupSource>;
   cascades: Record<string, Cascade>;
   notifications: Record<string, Notification>;
 }

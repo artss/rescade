@@ -1,5 +1,6 @@
-sets:
+sources:
   system:
+    type: files
     include: [/boot, /etc, /opt, /root, /srv, /usr/share, /var]
     exclude: [/var/run]
 

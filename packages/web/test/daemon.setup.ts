@@ -35,7 +35,7 @@ export default async function setup(project: TestProject) {
 repos:
   a: { path: /r/a, password: pw-a, retention: { daily: 7 } }
   b: { path: /r/b, password: pw-b, from: a, group: offsite }
-sets:
+sources:
   home: { include: [/home] }
 cascades:
   daily:
@@ -50,7 +50,7 @@ cascades:
   home:
     group: regular
     steps:
-      - backup: { set: home, repo: a }
+      - backup: { source: home, repo: a }
 `,
   );
   const daemon = await startDaemon(

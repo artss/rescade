@@ -31,7 +31,7 @@ repos:
     password: ${HOME_OFFSITE_PASSWORD}
     from: home-local
 
-sets:
+sources:
   home:
     include: [/home]
     exclude: ["**/node_modules", "/home/*/.cache"]
@@ -40,7 +40,7 @@ cascades:
   home:
     schedule: "0 */6 * * *"
     steps:
-      - backup: { set: home, repo: home-local }
+      - backup: { source: home, repo: home-local }
       - retain: { repo: home-local }
       - copy: { from: home-local, to: home-offsite }
 ```

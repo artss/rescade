@@ -10,7 +10,7 @@ The daemon reads a directory (`--config-dir`, `RESCADE_CONFIG_DIR`; `/etc/rescad
 file. In a directory it takes every `*.yaml` and `*.yml` file right in it: not hidden files, not files ending in
 `~`, not subdirectories.
 
-Each file holds up to four sections, `repos`, `sets`, `cascades` and `notifications`. The entries of all files are
+Each file holds up to four sections, `repos`, `sources`, `cascades` and `notifications`. The entries of all files are
 merged by name, so you can split the config however you like: repos in one file, a file per machine or per
 cascade. The same name in two files is an error. YAML anchors work only within one file.
 
@@ -81,13 +81,14 @@ repos:
 There is no `init` command: before each step rescade checks the repo (`restic cat config`) and creates it if it does
 not exist. An unreachable repo is never initialized.
 
-## Sets
+## Sources
 
-A set is what to back up:
+A source is what to back up:
 
 ```yaml
-sets:
+sources:
   projects:
+    type: files
     include: [/home/user/projects]
     exclude:
       - "**/venv"
@@ -98,8 +99,8 @@ sets:
 ```
 
 `include` are the paths, `exclude` the patterns of `restic backup --exclude`, `tags` the tags of the snapshots;
-`one-file-system` and `exclude-caches` are restic's flags of the same names. One set can be backed up into
-several repos.
+`one-file-system` and `exclude-caches` are restic's flags of the same names. One source can be backed up into
+several repos. `type` is the kind of source; `files` is the only one so far and the default, so it can be left out.
 
 ## Cascades
 
@@ -117,7 +118,7 @@ cascades:
       - run:
           command: [/usr/local/bin/dump-databases.sh]
           timeout: 10m
-      - backup: { set: system, repo: system-local }
+      - backup: { source: system, repo: system-local }
       - retain: { repo: system-local }
       - check: { repo: system-local, read-data-subset: 5% }
       - copy: { from: system-local, to: system-offsite }
@@ -139,7 +140,7 @@ Each step has exactly one action and an optional `name`, shown in runs and logs.
 
 | Step | restic command | Repos it holds |
 | --- | --- | --- |
-| `backup: { set, repo, tags? }` | `restic backup` of the set into the repo; `tags` are added to the set's own | `repo` |
+| `backup: { source, repo, tags? }` | `restic backup` of the source into the repo; `tags` are added to the source's own | `repo` |
 | `retain: { repo }` | `restic forget` by the repo's `retention`, without `--prune` | `repo` |
 | `prune: { repo, max-unused? }` | `restic prune` | `repo` |
 | `check: { repo, read-data-subset? }` | `restic check`, optionally reading part of the data (`5%`, `1/10`) | `repo` |

@@ -19,7 +19,7 @@ describe("schema check of one file", () => {
     path: /r/a
     password: \${PW}
     retention: { daily: "\${DAYS}", within: 30d }
-sets:
+sources:
   home: { include: [/home], one-file-system: true }
 cascades:
   daily:
@@ -27,7 +27,7 @@ cascades:
     on-busy: wait
     wait-timeout: \${WAIT}
     steps:
-      - backup: { set: home, repo: a }
+      - backup: { source: home, repo: a }
       - name: dump
         run:
           command: [pg_dumpall]
@@ -92,12 +92,12 @@ describe("where the cursor is", () => {
       path: ["cascades", "c", "steps", "[]", "run"],
     });
     expect(ctx("cascades:\n  c:\n    steps:\n      - run: {}\n        na|")).toMatchObject({ path: ["cascades", "c", "steps", "[]"] });
-    expect(ctx("cascades:\n  c:\n    steps:\n      - backup: { set: home, re|")).toMatchObject({
+    expect(ctx("cascades:\n  c:\n    steps:\n      - backup: { source: home, re|")).toMatchObject({
       path: ["cascades", "c", "steps", "[]", "backup"],
       key: "re",
     });
     expect(ctx("cascades:\n  c:\n    on-busy: w|")).toMatchObject({ path: ["cascades", "c"], key: "on-busy", kind: "value" });
-    expect(ctx('sets:\n  s: { include: ["/a|')).toBeUndefined();
+    expect(ctx('sources:\n  s: { include: ["/a|')).toBeUndefined();
   });
 
   it("suggests keys with their descriptions and the values of a key", () => {
@@ -105,10 +105,10 @@ describe("where the cursor is", () => {
       const { text, pos } = at(marked);
       return suggest(text, pos, schema)?.options.map((o) => o.label);
     };
-    expect(keys("|")).toEqual(["repos", "sets", "cascades", "notifications"]);
+    expect(keys("|")).toEqual(["repos", "sources", "cascades", "notifications"]);
     expect(keys("cascades:\n  c:\n    steps:\n      - |")).toEqual(["name", "backup", "retain", "prune", "check", "copy", "run"]);
     expect(keys("cascades:\n  c:\n    on-busy: |")).toEqual(["wait", "skip"]);
-    expect(keys("sets:\n  s:\n    one-file-system: |")).toEqual(["true", "false"]);
+    expect(keys("sources:\n  s:\n    one-file-system: |")).toEqual(["true", "false"]);
     // names of entries are the user's
     expect(keys("repos:\n  |")).toBeUndefined();
     const { text, pos } = at("repos:\n  a:\n    pa|");
@@ -116,21 +116,21 @@ describe("where the cursor is", () => {
   });
 
   it("describes the key under the cursor", () => {
-    const text = "cascades:\n  c:\n    steps:\n      - backup: { set: home, repo: a }\n";
-    expect(describeAt(text, text.indexOf("backup") + 2, schema)).toMatchObject({ key: "backup", text: "restic backup of a set into a repo" });
-    expect(describeAt(text, text.indexOf("set:") + 1, schema)).toMatchObject({ key: "set", text: "The set to back up" });
+    const text = "cascades:\n  c:\n    steps:\n      - backup: { source: home, repo: a }\n";
+    expect(describeAt(text, text.indexOf("backup") + 2, schema)).toMatchObject({ key: "backup", text: "restic backup of a source into a repo" });
+    expect(describeAt(text, text.indexOf("source:") + 1, schema)).toMatchObject({ key: "source", text: "The source to back up" });
     expect(describeAt(text, text.indexOf("home"), schema)).toBeUndefined();
   });
 
-  it("suggests names of repos, sets and cascades where a field names one, from this file and the others", () => {
-    const others = mergeNames(namesIn("repos:\n  nas: { path: /n, password: p }\nsets:\n  etc: { include: [/etc] }\n"), namesIn("cascades: { weekly: {} }"));
-    const here = "repos:\n  local: { path: /l, password: p }\nsets:\n  home: { include: [/home] }\ncascades:\n  daily:\n";
+  it("suggests names of repos, sources and cascades where a field names one, from this file and the others", () => {
+    const others = mergeNames(namesIn("repos:\n  nas: { path: /n, password: p }\nsources:\n  etc: { include: [/etc] }\n"), namesIn("cascades: { weekly: {} }"));
+    const here = "repos:\n  local: { path: /l, password: p }\nsources:\n  home: { include: [/home] }\ncascades:\n  daily:\n";
     const labels = (marked: string, names = others) => {
       const { text, pos } = at(here + marked);
       return suggest(text, pos, schema, names)?.options.map((o) => o.label);
     };
-    expect(labels("    steps:\n      - backup: { set: |")).toEqual(["home", "etc"]);
-    expect(labels("    steps:\n      - backup: { set: home, repo: |")).toEqual(["local", "nas"]);
+    expect(labels("    steps:\n      - backup: { source: |")).toEqual(["home", "etc"]);
+    expect(labels("    steps:\n      - backup: { source: home, repo: |")).toEqual(["local", "nas"]);
     expect(labels("    steps:\n      - backup:\n          repo: n|")).toEqual(["local", "nas"]);
     expect(labels("    steps:\n      - copy: { from: local, to: |")).toEqual(["local", "nas"]);
     expect(labels("    steps:\n      - run: { command: [x], lock: [local, |")).toEqual(["local", "nas"]);
@@ -147,9 +147,9 @@ describe("where the cursor is", () => {
   });
 
   it("takes names from what parses of a file", () => {
-    expect(namesIn("repos:\n  a: {}\n  b:\nsets: [x]\ncascades:\n  c: {}\n")).toEqual({ repos: ["a", "b"], cascades: ["c"] });
+    expect(namesIn("repos:\n  a: {}\n  b:\nsources: [x]\ncascades:\n  c: {}\n")).toEqual({ repos: ["a", "b"], cascades: ["c"] });
     expect(namesIn("repos: [")).toEqual({});
     expect(namesIn("")).toEqual({});
-    expect(mergeNames({ repos: ["a", "b"] }, { repos: ["b", "c"], sets: ["s"] })).toEqual({ repos: ["a", "b", "c"], sets: ["s"] });
+    expect(mergeNames({ repos: ["a", "b"] }, { repos: ["b", "c"], sources: ["s"] })).toEqual({ repos: ["a", "b", "c"], sources: ["s"] });
   });
 });

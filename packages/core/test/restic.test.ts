@@ -48,9 +48,9 @@ describe("resticCommand", () => {
 });
 
 describe("arguments", () => {
-  it("builds backup arguments from the set and the step", () => {
-    const set = { include: ["/etc", "-odd"], exclude: ["**/venv", "*.bak"], tags: ["auto"], oneFileSystem: true, excludeCaches: true };
-    expect(backupArgs(set, { type: "backup", set: "s", repo: "a", tags: ["auto", "daily"] })).toEqual([
+  it("builds backup arguments from the source and the step", () => {
+    const source = { type: "files" as const, include: ["/etc", "-odd"], exclude: ["**/venv", "*.bak"], tags: ["auto"], oneFileSystem: true, excludeCaches: true };
+    expect(backupArgs(source, { type: "backup", source: "s", repo: "a", tags: ["auto", "daily"] })).toEqual([
       "backup", "--json", "--one-file-system", "--exclude-caches",
       "--exclude", "**/venv", "--exclude", "*.bak",
       "--tag", "auto", "--tag", "daily",

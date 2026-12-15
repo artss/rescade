@@ -112,12 +112,12 @@ describe("formatting", () => {
 });
 
 describe("stepDetails", () => {
-  it("shows what a backup takes from its set", () => {
+  it("shows what a backup takes from its source", () => {
     const step: CascadeStep = {
       type: "backup",
       label: "backup docs -> b",
       name: null,
-      set: "docs",
+      source: "docs",
       repo: "b",
       include: ["/srv/docs", "/srv/wiki"],
       exclude: [],
