@@ -46,7 +46,7 @@ cascades:
 ```
 
 - **Repos** are restic repositories: where they are, the password (from the environment), what to keep.
-- **Sets** say what to back up: paths, excludes, tags.
+- **Sources** say what to back up: paths, excludes, tags, or a PostgreSQL server.
 - **Cascades** are the steps and when to run them.
 - **Notifications** (optional) say whom to tell when something goes wrong.
 
