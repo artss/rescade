@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { configReference } from "./config-reference.js";
+import { DE } from "./config-reference.de.js";
 import { UK } from "./config-reference.uk.js";
 
 it("matches docs/reference/config.md", async () => {
@@ -8,6 +9,10 @@ it("matches docs/reference/config.md", async () => {
 
 it("matches docs/uk/reference/config.md", async () => {
   await expect(configReference(UK)).toMatchFileSnapshot("../docs/uk/reference/config.md");
+});
+
+it("matches docs/de/reference/config.md", async () => {
+  await expect(configReference(DE)).toMatchFileSnapshot("../docs/de/reference/config.md");
 });
 
 it("names descriptions a translation lacks or no longer needs", () => {

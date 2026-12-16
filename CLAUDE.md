@@ -89,11 +89,11 @@ CLI `notify-test`. В тестах фейковый shoutrrr `packages/daemon/te
 `DESIGN.md` в сборку не входит; публикует `.github/workflows/docs.yaml` через GitHub Pages из `main`). Страницы на английском:
 `guide/*` пишутся руками, `reference/config.md` генерирует `scripts/config-reference.ts` из `configJsonSchema()`
 (описания из `DESCRIPTIONS`), тест `scripts/config-reference.test.ts` сверяет файл со схемой.
-Переводы сайта — локали VitePress (`locales` в `config.mts`, слова меню в `Words`): украинский в `docs/uk/` с теми же
-именами файлов. У переведённых заголовков явный английский якорь (`## Зайняті репозиторії {#busy-repos}`), чтобы ссылки
-`./runs#busy-repos` и переключатель языка работали одинаково. Правка английской страницы = правка `docs/uk/` той же.
-`docs/uk/reference/config.md` генерирует тот же скрипт со строками `scripts/config-reference.uk.ts` (описания по
-английскому тексту `DESCRIPTIONS`: тест падает на непереведённом и на лишнем описании).
+Переводы сайта — локали VitePress (`locales` в `config.mts`, слова меню в `Words`): украинский в `docs/uk/`, немецкий
+в `docs/de/` с теми же именами файлов. У переведённых заголовков явный английский якорь (`## Зайняті репозиторії {#busy-repos}`),
+чтобы ссылки `./runs#busy-repos` и переключатель языка работали одинаково. Правка английской страницы = правка той же
+в каждом переводе. `docs/<lang>/reference/config.md` генерирует тот же скрипт со строками `scripts/config-reference.<lang>.ts`
+(описания по английскому тексту `DESCRIPTIONS`: тест падает на непереведённом и на лишнем описании).
 
 Проверено на Linux: `pnpm test:integration` (restic 0.19.1 и 0.20.0 с релиза; в образе 0.20.0 и клиент PostgreSQL 19),
 `pnpm test:pg` (серверы 10, 16, 19, образ через `RESCADE_IMAGE`), образ с bind mount настоящих каталогов
@@ -111,7 +111,7 @@ SIGHUP, `interrupted` после `docker stop` и после `kill -9`). Рел�
     pnpm --filter @rescade/web dev   # UI на vite с прокси /api на демон ($RESCADE_URL)
     pnpm validate:example    # собирает и валидирует examples/config
     pnpm vitest run -u packages/daemon/test/server.test.ts   # обновить docs/openapi.json после смены API
-    pnpm vitest run -u scripts/config-reference.test.ts      # обновить docs/reference/config.md (и docs/uk/...) после смены схемы конфига
+    pnpm vitest run -u scripts/config-reference.test.ts      # обновить docs/reference/config.md (и переводы) после смены схемы конфига
     pnpm docs:dev / pnpm docs:build                          # сайт документации (VitePress)
 
 ## Соглашения
