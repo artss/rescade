@@ -1,7 +1,7 @@
 import { defineConfig, type DefaultTheme } from "vitepress";
 
 // The docs site, published to https://artss.github.io/rescade/ by .github/workflows/docs.yaml.
-// English is at the root, each translation under /<lang>/ with the same file names (docs/uk/guide/install.md);
+// English is at the root, each translation under /<lang>/ with the same file names (docs/de/guide/install.md);
 // a translated page keeps the English anchors of its headings ({#...}), so links between pages stay the same.
 
 /** The words of one language of the site; the page list is shared, so every language has the same sidebar. */
@@ -72,6 +72,27 @@ const UK: Words = {
   },
 };
 
+const DE: Words = {
+  guide: "Anleitung",
+  reference: "Referenz",
+  pages: {
+    "guide/introduction": "Einführung",
+    "guide/install": "Installation",
+    "guide/configuration": "Konfiguration",
+    "guide/backends": "restic-Backends",
+    "guide/postgres": "PostgreSQL-Datenbanken",
+    "guide/runs": "Wie Läufe ablaufen",
+    "guide/restore": "Wiederherstellen",
+    "guide/notifications": "Benachrichtigungen",
+    "guide/web-ui": "Weboberfläche",
+    "guide/homepage": "Homepage-Widget",
+    "reference/config": "Konfigurationsdateien",
+    "reference/daemon": "Daemon-Einstellungen",
+    "reference/cli": "Kommandozeile",
+    "reference/api": "HTTP-API",
+  },
+};
+
 const EDIT_PATTERN = "https://github.com/artss/rescade/edit/main/docs/:path";
 
 export default defineConfig({
@@ -122,6 +143,34 @@ export default defineConfig({
         },
       },
     },
+    de: {
+      label: "Deutsch",
+      lang: "de",
+      link: "/de/",
+      description: "Kaskaden von restic-Befehlen nach Zeitplan, beschrieben in YAML",
+      themeConfig: {
+        nav: nav("/de", DE),
+        sidebar: sidebar("/de", DE),
+        editLink: { pattern: EDIT_PATTERN, text: "Diese Seite auf GitHub bearbeiten" },
+        footer: { message: "Veröffentlicht unter der Apache License 2.0.", copyright: "Copyright 2026 Arts" },
+        outline: { label: "Auf dieser Seite" },
+        docFooter: { prev: "Vorherige Seite", next: "Nächste Seite" },
+        lastUpdated: { text: "Zuletzt aktualisiert" },
+        langMenuLabel: "Sprache ändern",
+        returnToTopLabel: "Nach oben",
+        sidebarMenuLabel: "Menü",
+        darkModeSwitchLabel: "Darstellung",
+        lightModeSwitchTitle: "Helles Design",
+        darkModeSwitchTitle: "Dunkles Design",
+        skipToContentLabel: "Zum Inhalt springen",
+        notFound: {
+          title: "SEITE NICHT GEFUNDEN",
+          quote: "Diese Seite gibt es nicht: Vielleicht ist der Link veraltet.",
+          linkLabel: "zur Startseite",
+          linkText: "Zur Startseite",
+        },
+      },
+    },
   },
   themeConfig: {
     socialLinks: [{ icon: "github", link: "https://github.com/artss/rescade" }],
@@ -129,6 +178,18 @@ export default defineConfig({
       provider: "local",
       options: {
         locales: {
+          de: {
+            translations: {
+              button: { buttonText: "Suchen", buttonAriaLabel: "Suchen" },
+              modal: {
+                displayDetails: "Details anzeigen",
+                resetButtonTitle: "Suche zurücksetzen",
+                backButtonTitle: "Suche schließen",
+                noResultsText: "Keine Ergebnisse für",
+                footer: { selectText: "auswählen", navigateText: "navigieren", closeText: "schließen" },
+              },
+            },
+          },
           uk: {
             translations: {
               button: { buttonText: "Пошук", buttonAriaLabel: "Пошук" },
